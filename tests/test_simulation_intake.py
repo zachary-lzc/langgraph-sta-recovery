@@ -97,3 +97,42 @@ def test_issue_parser_defaults_null_profile_to_success() -> None:
     draft = parser.parse("OLD 的 SKU-A 只有4件")
 
     assert draft.profile is SimulationProfile.SUCCESS
+
+
+def test_issue_parser_accepts_sku_objects_returned_by_zhipu() -> None:
+    parser = ZhipuIssueParser(
+        StubJsonModel(
+            {
+                "old_sta_name": "RP260806006-BRAUS-0806海运快-835",
+                "new_sta_name": "RP260806006-BRAUS-0806海运快-830",
+                "target_skus": [{"sku": "AB2259B00L-B74", "quantity": 4}],
+                "reason": "现场未操作，新 STA 已将该 SKU 全部删除",
+                "profile": "success",
+            }
+        )
+    )
+
+    draft = parser.parse("AB2259B00L-B74 只有4件，重建新 STA 后已全部删除")
+
+    assert draft.target_skus == ("AB2259B00L-B74",)
+
+
+def test_issue_parser_repairs_duplicate_sta_labels_from_two_explicit_names() -> None:
+    old_sta = "RP260806006-BRAUS-0806海运快-835"
+    new_sta = "RP260806006-BRAUS-0806海运快-830"
+    parser = ZhipuIssueParser(
+        StubJsonModel(
+            {
+                "old_sta_name": old_sta,
+                "new_sta_name": old_sta,
+                "target_skus": ["AB2259B00L-B74"],
+                "reason": "库存调整",
+                "profile": "success",
+            }
+        )
+    )
+
+    draft = parser.parse(f"{old_sta}这任务处理失败，已重新创建 {new_sta}")
+
+    assert draft.old_sta_name == old_sta
+    assert draft.new_sta_name == new_sta

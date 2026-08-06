@@ -74,10 +74,22 @@ class SimulationIntakeDraft(BaseModel):
             return None
         return value.strip() or None
 
-    @field_validator("target_skus")
+    @field_validator("target_skus", mode="before")
     @classmethod
-    def normalize_optional_skus(cls, value: tuple[str, ...]) -> tuple[str, ...]:
-        return tuple(dict.fromkeys(sku.strip() for sku in value if sku.strip()))
+    def normalize_optional_skus(cls, value: Any) -> tuple[str, ...]:
+        if value is None:
+            return ()
+        if isinstance(value, (str, dict)):
+            value = (value,)
+        normalized: list[str] = []
+        for item in value:
+            raw_sku = item.get("sku") if isinstance(item, dict) else item
+            if raw_sku is None:
+                continue
+            sku = str(raw_sku).strip()
+            if sku and sku not in normalized:
+                normalized.append(sku)
+        return tuple(normalized)
 
     @field_validator("profile", mode="before")
     @classmethod

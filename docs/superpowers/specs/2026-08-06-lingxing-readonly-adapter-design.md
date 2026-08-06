@@ -35,9 +35,11 @@ RP260529009-YEUS-0529海运慢-410
 1. 日期解析成功时，第一次查询使用解析日期前后各 3 天，共 7 天。
 2. 第一次没有找到精确名称时，回退查询当前日期之前 90 天到当前日期。
 3. 日期无法解析时，直接查询最近 90 天。
-4. 每个窗口都使用 `dateType = 1`、`page = 1`、`page_size = 50`。
-5. 只接受 `planName` 完全相同的记录。
-6. 找不到时抛出 `NewStaNotFoundError`；同一有效窗口返回多个完全同名记录时抛出 `AmbiguousNewStaError`。
+4. 每个窗口都使用 `dateType = 1`、`page_size = 50`，从 `page = 1` 开始查询。
+5. 读取第一页返回的 `total`：`total <= 50` 时结束分页；`total > 50` 时按 `ceil(total / 50)` 依次查询剩余页面。
+6. 后续页面必须复用完全相同的日期、名称、SID 和排序条件，只改变 `page`。
+7. 汇总全部页面后，只接受 `planName` 完全相同的记录；相同 `inboundPlanId` 的重复记录先去重。
+8. 找不到时抛出 `NewStaNotFoundError`；全部页面出现多个不同 `inboundPlanId` 的完全同名记录时抛出 `AmbiguousNewStaError`。
 
 当前日期通过可注入的 `today_provider` 获得，使测试不依赖系统时间；生产默认使用本地当天日期。
 
@@ -78,6 +80,9 @@ inbound-plan/page
 - 非法名称回退最近 90 天。
 - 一周窗口未命中后回退 90 天。
 - 分页请求包含真实 DTO 字段。
+- `total <= 50` 时只请求第一页。
+- `total > 50` 时查询全部页面，并且后续页面只改变页码。
+- 跨页重复的同一 `inboundPlanId` 被去重，跨页不同 ID 的同名 STA 被判定为冲突。
 - `code=0` 被识别为成功，`code=400/403` 保留真实错误信息。
 - 包装组严格按 `listPackingGroupItems → listInboundPlanGroupPacking` 顺序调用。
 - 第二次请求包含领星返回的 `packingGroupIdList`。

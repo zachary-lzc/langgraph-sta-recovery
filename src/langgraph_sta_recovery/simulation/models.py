@@ -58,6 +58,52 @@ class ConfirmedSimulationInput(BaseModel):
         return self
 
 
+class SimulationIntakeDraft(BaseModel):
+    """Untrusted model extraction that may intentionally contain missing fields."""
+
+    old_sta_name: str | None = None
+    new_sta_name: str | None = None
+    target_skus: tuple[str, ...] = ()
+    reason: str | None = None
+    profile: SimulationProfile = SimulationProfile.SUCCESS
+
+    @field_validator("old_sta_name", "new_sta_name", "reason")
+    @classmethod
+    def normalize_optional_text(cls, value: str | None) -> str | None:
+        if value is None:
+            return None
+        return value.strip() or None
+
+    @field_validator("target_skus")
+    @classmethod
+    def normalize_optional_skus(cls, value: tuple[str, ...]) -> tuple[str, ...]:
+        return tuple(dict.fromkeys(sku.strip() for sku in value if sku.strip()))
+
+    def missing_fields(self) -> tuple[str, ...]:
+        missing: list[str] = []
+        if not self.old_sta_name:
+            missing.append("old_sta_name")
+        if not self.new_sta_name:
+            missing.append("new_sta_name")
+        if not self.target_skus:
+            missing.append("target_skus")
+        if not self.reason:
+            missing.append("reason")
+        return tuple(missing)
+
+    def to_confirmed(self) -> ConfirmedSimulationInput:
+        missing = self.missing_fields()
+        if missing:
+            raise ValueError(f"Missing simulation fields: {', '.join(missing)}")
+        return ConfirmedSimulationInput(
+            old_sta_name=self.old_sta_name or "",
+            new_sta_name=self.new_sta_name or "",
+            target_skus=self.target_skus,
+            reason=self.reason or "",
+            profile=self.profile,
+        )
+
+
 class SimulationBehavior(BaseModel):
     """Deterministic external-system behavior selected for one exercise."""
 

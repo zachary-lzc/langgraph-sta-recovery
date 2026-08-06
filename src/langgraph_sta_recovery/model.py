@@ -28,11 +28,26 @@ class ZhipuPlanExplainer:
         return str(response.content)
 
 
+def build_zhipu_chat_model(
+    *,
+    api_key: str,
+    base_url: str,
+    model: str,
+) -> ChatOpenAI:
+    """Build the shared deterministic Zhipu-compatible chat boundary."""
+
+    return ChatOpenAI(
+        api_key=api_key,
+        base_url=base_url,
+        model=model,
+        temperature=0,
+    )
+
+
 def build_plan_explainer(settings: RuntimeSettings) -> ZhipuPlanExplainer:
-    llm = ChatOpenAI(
+    llm = build_zhipu_chat_model(
         api_key=settings.zhipu_api_key.get_secret_value(),
         base_url=str(settings.zhipu_base_url),
         model=settings.zhipu_chat_model,
-        temperature=0,
     )
     return ZhipuPlanExplainer(llm)

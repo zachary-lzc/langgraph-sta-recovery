@@ -11,7 +11,9 @@ INPUT_EXTRACTION_PROMPT = """
 1. 不得猜测或编造旧 STA、新 STA、SKU、数量或错误原因。
 2. 用户没有明确提供的字段必须返回 null；target_skus 缺失时返回空数组。
 3. 只整理输入，不提出修复 SQL，不声称已经执行操作。
-4. profile 只能选择：
+4. 只返回一个 JSON 对象，字段必须严格使用：
+   old_sta_name、new_sta_name、target_skus、reason、profile。
+5. profile 只能选择：
    - success：默认成功流程
    - snapshot_change：审批后模拟数据变化
    - upload_retry：首次上传失败后成功
@@ -27,9 +29,12 @@ class ZhipuIssueParser:
     """Return an untrusted structured draft that must be confirmed by a human."""
 
     def __init__(self, llm: Any) -> None:
-        self._structured = llm.with_structured_output(SimulationIntakeDraft)
+        self._json_model = llm.bind(response_format={"type": "json_object"})
 
     def parse(self, issue: str) -> SimulationIntakeDraft:
         prompt = INPUT_EXTRACTION_PROMPT.format(issue=issue.strip())
-        result = self._structured.invoke(prompt)
-        return SimulationIntakeDraft.model_validate(result)
+        result = self._json_model.invoke(prompt)
+        content = result.content
+        if not isinstance(content, str):
+            raise TypeError("Zhipu simulation intake must return JSON text")
+        return SimulationIntakeDraft.model_validate_json(content)

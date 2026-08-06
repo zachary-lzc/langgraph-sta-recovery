@@ -79,6 +79,11 @@ class SimulationIntakeDraft(BaseModel):
     def normalize_optional_skus(cls, value: tuple[str, ...]) -> tuple[str, ...]:
         return tuple(dict.fromkeys(sku.strip() for sku in value if sku.strip()))
 
+    @field_validator("profile", mode="before")
+    @classmethod
+    def default_missing_profile(cls, value):
+        return value or SimulationProfile.SUCCESS
+
     def missing_fields(self) -> tuple[str, ...]:
         missing: list[str] = []
         if not self.old_sta_name:

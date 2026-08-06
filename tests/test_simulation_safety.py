@@ -8,7 +8,7 @@ from langgraph_sta_recovery.simulation.store import SimulationCaseStore
 
 
 class FakeZhipuModel:
-    def with_structured_output(self, schema):
+    def bind(self, **kwargs):
         return self
 
     def invoke(self, prompt):

@@ -1,3 +1,6 @@
+import json
+from types import SimpleNamespace
+
 from langgraph_sta_recovery.simulation.intake import ZhipuIssueParser
 from langgraph_sta_recovery.simulation.models import (
     ConfirmedSimulationInput,
@@ -6,23 +9,23 @@ from langgraph_sta_recovery.simulation.models import (
 )
 
 
-class StubStructuredModel:
+class StubJsonModel:
     def __init__(self, payload: dict) -> None:
         self.payload = payload
-        self.schema = None
+        self.bound_kwargs = None
         self.prompts: list[str] = []
 
-    def with_structured_output(self, schema):
-        self.schema = schema
+    def bind(self, **kwargs):
+        self.bound_kwargs = kwargs
         return self
 
     def invoke(self, prompt: str):
         self.prompts.append(prompt)
-        return self.schema.model_validate(self.payload)
+        return SimpleNamespace(content=json.dumps(self.payload, ensure_ascii=False))
 
 
 def test_issue_parser_keeps_missing_business_fields_empty() -> None:
-    llm = StubStructuredModel(
+    llm = StubJsonModel(
         {
             "old_sta_name": "OLD",
             "new_sta_name": None,
@@ -37,13 +40,14 @@ def test_issue_parser_keeps_missing_business_fields_empty() -> None:
 
     assert draft.new_sta_name is None
     assert draft.missing_fields() == ("new_sta_name",)
+    assert llm.bound_kwargs == {"response_format": {"type": "json_object"}}
     assert "不得猜测" in llm.prompts[0]
     assert "旧单 OLD" in llm.prompts[0]
 
 
 def test_issue_parser_maps_explicit_retry_scenario() -> None:
     parser = ZhipuIssueParser(
-        StubStructuredModel(
+        StubJsonModel(
             {
                 "old_sta_name": "OLD",
                 "new_sta_name": "NEW",
@@ -75,3 +79,21 @@ def test_draft_reports_every_required_missing_field_in_prompt_order() -> None:
         "target_skus",
         "reason",
     )
+
+
+def test_issue_parser_defaults_null_profile_to_success() -> None:
+    parser = ZhipuIssueParser(
+        StubJsonModel(
+            {
+                "old_sta_name": "OLD",
+                "new_sta_name": None,
+                "target_skus": ["SKU-A"],
+                "reason": "库存只有4件",
+                "profile": None,
+            }
+        )
+    )
+
+    draft = parser.parse("OLD 的 SKU-A 只有4件")
+
+    assert draft.profile is SimulationProfile.SUCCESS

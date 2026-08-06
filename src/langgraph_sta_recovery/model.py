@@ -1,5 +1,6 @@
 """OpenAI-compatible plan explanation boundary."""
 
+import httpx
 from langchain_openai import ChatOpenAI
 
 from langgraph_sta_recovery.config import RuntimeSettings
@@ -41,6 +42,8 @@ def build_zhipu_chat_model(
         base_url=base_url,
         model=model,
         temperature=0,
+        http_client=httpx.Client(trust_env=False),
+        http_async_client=httpx.AsyncClient(trust_env=False),
     )
 
 

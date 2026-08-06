@@ -50,7 +50,11 @@ class LingxingGatewayClient:
             headers["x-forwarded-for"] = forwarded_for
         if auth_token:
             headers["Authorization"] = f"Bearer {auth_token}"
-        self._client = http_client or httpx.Client(headers=headers, timeout=30.0)
+        self._client = http_client or httpx.Client(
+            headers=headers,
+            timeout=30.0,
+            trust_env=False,
+        )
         if http_client is not None:
             self._client.headers.update(headers)
 
@@ -135,11 +139,13 @@ class LingxingGatewayClient:
         response = self._client.post(f"{self.base_url}{path}", json=payload)
         response.raise_for_status()
         body = response.json()
-        success = body.get("isSuccess")
-        if success is None:
-            success = body.get("is_success", body.get("success"))
-        if success is not True:
-            raise LingxingGatewayError(str(body.get("message") or "Lingxing request failed"))
+        code_success = body.get("code") in (0, "0")
+        legacy_success = any(
+            body.get(key) is True for key in ("isSuccess", "is_success", "success")
+        )
+        if not code_success and not legacy_success:
+            message = body.get("msg") or body.get("message") or "Lingxing request failed"
+            raise LingxingGatewayError(str(message))
         data = body.get("data")
         if not isinstance(data, dict):
             raise LingxingGatewayError("Lingxing response data must be an object")

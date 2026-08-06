@@ -1,9 +1,11 @@
 import httpx
 import pytest
 
+from langgraph_sta_recovery.adapters import lingxing as lingxing_module
 from langgraph_sta_recovery.adapters.lingxing import (
     AmbiguousNewStaError,
     LingxingGatewayClient,
+    LingxingGatewayError,
 )
 from langgraph_sta_recovery.schemas import ProgressStatus
 
@@ -101,6 +103,59 @@ def test_list_shipment_ids_reads_new_sta_detail() -> None:
     assert client.list_shipment_ids(sid=1001, inbound_plan_id="new-id") == frozenset(
         {"SHIP-1", "SHIP-2"}
     )
+
+
+def test_code_zero_is_success() -> None:
+    def handler(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(
+            200,
+            json={
+                "code": 0,
+                "message": "操作成功",
+                "data": {"shipmentList": [{"shipmentId": "SHIP-1"}]},
+            },
+        )
+
+    client = make_client(handler)
+
+    assert client.list_shipment_ids(
+        sid=1001,
+        inbound_plan_id="new-id",
+    ) == frozenset({"SHIP-1"})
+
+
+def test_business_error_prefers_msg() -> None:
+    def handler(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(
+            200,
+            json={
+                "code": 403,
+                "msg": "非法请求",
+                "message": "ok",
+                "data": None,
+            },
+        )
+
+    client = make_client(handler)
+
+    with pytest.raises(LingxingGatewayError, match="非法请求"):
+        client.list_shipment_ids(sid=1001, inbound_plan_id="bad-id")
+
+
+def test_owned_http_client_ignores_environment_proxy(monkeypatch) -> None:
+    captured: dict = {}
+    real_client = httpx.Client(transport=httpx.MockTransport(lambda request: None))
+
+    def factory(**kwargs):
+        captured.update(kwargs)
+        return real_client
+
+    monkeypatch.setattr(lingxing_module.httpx, "Client", factory)
+
+    client = LingxingGatewayClient(base_url="http://lingxing.test")
+
+    assert captured["trust_env"] is False
+    client.close()
 
 
 @pytest.mark.parametrize(

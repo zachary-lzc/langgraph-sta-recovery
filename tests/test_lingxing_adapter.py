@@ -1,3 +1,6 @@
+import json
+from datetime import date
+
 import httpx
 import pytest
 
@@ -10,14 +13,22 @@ from langgraph_sta_recovery.adapters.lingxing import (
 from langgraph_sta_recovery.schemas import ProgressStatus
 
 
-def make_client(handler) -> LingxingGatewayClient:
+def make_client(handler, *, today: date | None = None) -> LingxingGatewayClient:
     transport = httpx.MockTransport(handler)
+    kwargs = {}
+    if today is not None:
+        kwargs["today_provider"] = lambda: today
     return LingxingGatewayClient(
         base_url="http://lingxing.test",
         forwarded_for="127.0.0.1",
         auth_token="test-token",
         http_client=httpx.Client(transport=transport),
+        **kwargs,
     )
+
+
+def success(data: dict) -> httpx.Response:
+    return httpx.Response(200, json={"code": 0, "message": "操作成功", "data": data})
 
 
 def test_find_new_sta_requires_one_exact_name_and_one_packing_group() -> None:
@@ -79,6 +90,150 @@ def test_find_new_sta_rejects_multiple_exact_matches() -> None:
 
     with pytest.raises(AmbiguousNewStaError):
         client.find_new_sta_by_exact_name(sid=1001, inbound_plan_name="NEW-STA")
+
+
+def test_name_date_window_reads_every_page_and_deduplicates_same_id() -> None:
+    page_payloads: list[dict] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        if request.url.path.endswith("/inbound-plan/page"):
+            payload = json.loads(request.content)
+            page_payloads.append(payload)
+            assert payload["dateBegin"] == "2026-05-26"
+            assert payload["dateEnd"] == "2026-06-01"
+            assert payload["dateType"] == 1
+            assert payload["page_size"] == 50
+            return success(
+                {
+                    "total": 51,
+                    "records": [
+                        {
+                            "inboundPlanId": "new-id",
+                            "planName": "RP260529009-NEW",
+                            "status": "WORKING",
+                        }
+                    ],
+                }
+            )
+        if request.url.path.endswith("/listInboundPlanGroupPacking"):
+            return success(
+                {
+                    "inboundPlanId": "new-id",
+                    "packingGroupList": [{"packingGroupId": "new-group"}],
+                }
+            )
+        raise AssertionError(f"Unexpected path: {request.url.path}")
+
+    client = make_client(handler, today=date(2026, 8, 6))
+
+    result = client.find_new_sta_by_exact_name(
+        sid=1001,
+        inbound_plan_name="RP260529009-NEW",
+    )
+
+    assert result.inbound_plan_id == "new-id"
+    assert [payload["page"] for payload in page_payloads] == [1, 2]
+    assert {
+        key: value for key, value in page_payloads[0].items() if key != "page"
+    } == {key: value for key, value in page_payloads[1].items() if key != "page"}
+
+
+def test_week_window_miss_falls_back_to_ninety_days() -> None:
+    page_payloads: list[dict] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        if request.url.path.endswith("/inbound-plan/page"):
+            payload = json.loads(request.content)
+            page_payloads.append(payload)
+            if len(page_payloads) == 1:
+                return success({"total": 0, "records": []})
+            return success(
+                {
+                    "total": 1,
+                    "records": [
+                        {
+                            "inboundPlanId": "new-id",
+                            "planName": "RP260529009-NEW",
+                            "status": "WORKING",
+                        }
+                    ],
+                }
+            )
+        if request.url.path.endswith("/listInboundPlanGroupPacking"):
+            return success({"packingGroupList": [{"packingGroupId": "new-group"}]})
+        raise AssertionError(f"Unexpected path: {request.url.path}")
+
+    client = make_client(handler, today=date(2026, 8, 6))
+
+    client.find_new_sta_by_exact_name(
+        sid=1001,
+        inbound_plan_name="RP260529009-NEW",
+    )
+
+    assert [
+        (payload["dateBegin"], payload["dateEnd"]) for payload in page_payloads
+    ] == [
+        ("2026-05-26", "2026-06-01"),
+        ("2026-05-08", "2026-08-06"),
+    ]
+
+
+def test_missing_name_date_uses_one_recent_page_when_total_is_fifty() -> None:
+    page_payloads: list[dict] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        if request.url.path.endswith("/inbound-plan/page"):
+            payload = json.loads(request.content)
+            page_payloads.append(payload)
+            return success(
+                {
+                    "total": 50,
+                    "records": [
+                        {
+                            "inboundPlanId": "new-id",
+                            "planName": "NEW-STA",
+                            "status": "WORKING",
+                        }
+                    ],
+                }
+            )
+        if request.url.path.endswith("/listInboundPlanGroupPacking"):
+            return success({"packingGroupList": [{"packingGroupId": "new-group"}]})
+        raise AssertionError(f"Unexpected path: {request.url.path}")
+
+    client = make_client(handler, today=date(2026, 8, 6))
+
+    client.find_new_sta_by_exact_name(sid=1001, inbound_plan_name="NEW-STA")
+
+    assert len(page_payloads) == 1
+    assert page_payloads[0]["dateBegin"] == "2026-05-08"
+    assert page_payloads[0]["dateEnd"] == "2026-08-06"
+
+
+def test_distinct_exact_ids_across_pages_are_ambiguous() -> None:
+    def handler(request: httpx.Request) -> httpx.Response:
+        payload = json.loads(request.content)
+        assert request.url.path.endswith("/inbound-plan/page")
+        inbound_plan_id = "new-id-1" if payload["page"] == 1 else "new-id-2"
+        return success(
+            {
+                "total": 51,
+                "records": [
+                    {
+                        "inboundPlanId": inbound_plan_id,
+                        "planName": "RP260529009-NEW",
+                    }
+                ],
+            }
+        )
+
+    client = make_client(handler, today=date(2026, 8, 6))
+
+    with pytest.raises(AmbiguousNewStaError, match="2 exact matches"):
+        client.find_new_sta_by_exact_name(
+            sid=1001,
+            inbound_plan_name="RP260529009-NEW",
+        )
 
 
 def test_list_shipment_ids_reads_new_sta_detail() -> None:

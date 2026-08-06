@@ -1,5 +1,9 @@
 """HTTP adapter for the Lingxing gateway contracts used by the Java service."""
 
+import math
+import re
+from collections.abc import Callable
+from datetime import date, datetime, timedelta
 from typing import Any
 
 import httpx
@@ -34,6 +38,9 @@ class LingxingGatewayClient:
     DETAIL_PATH = "/lingxing/amzStaServer/openapi/inbound-plan/detail"
     PACKING_PATH = "/lingxing/amzStaServer/openapi/inbound-plan/listInboundPlanGroupPacking"
     TASK_PATH = "/lingxing/amzStaServer/openapi/task-plan/operate"
+    PAGE_SIZE = 50
+    DATE_TYPE = 1
+    _STA_DATE_PATTERN = re.compile(r"^[A-Za-z]+(?P<date>\d{6})")
 
     def __init__(
         self,
@@ -42,9 +49,11 @@ class LingxingGatewayClient:
         forwarded_for: str | None = None,
         auth_token: str | None = None,
         http_client: httpx.Client | None = None,
+        today_provider: Callable[[], date] = date.today,
     ) -> None:
         self.base_url = base_url.rstrip("/")
         self._owns_client = http_client is None
+        self._today_provider = today_provider
         headers: dict[str, str] = {"Content-Type": "application/json"}
         if forwarded_for:
             headers["x-forwarded-for"] = forwarded_for
@@ -64,26 +73,12 @@ class LingxingGatewayClient:
         sid: int,
         inbound_plan_name: str,
     ) -> NewStaContext:
-        data = self._post(
-            self.PAGE_PATH,
-            {
-                "page": 1,
-                "page_size": 50,
-                "planName": inbound_plan_name,
-                "sids": [sid],
-                "sortField": "gmtCreate",
-                "sortType": "desc",
-            },
+        record = self._find_exact_plan_record(
+            sid=sid,
+            inbound_plan_name=inbound_plan_name,
         )
-        records = data.get("records") or data.get("list") or []
-        exact = [record for record in records if record.get("planName") == inbound_plan_name]
-        if not exact:
+        if record is None:
             raise NewStaNotFoundError(f"New STA not found: {inbound_plan_name}")
-        if len(exact) != 1:
-            raise AmbiguousNewStaError(
-                f"New STA name has {len(exact)} exact matches: {inbound_plan_name}"
-            )
-        record = exact[0]
         inbound_plan_id = self._required_text(record, "inboundPlanId")
         packing_data = self._post(
             self.PACKING_PATH,
@@ -102,6 +97,83 @@ class LingxingGatewayClient:
             packing_group_id=packing_group_id,
             status=str(record.get("status") or "UNKNOWN"),
         )
+
+    def _find_exact_plan_record(
+        self,
+        *,
+        sid: int,
+        inbound_plan_name: str,
+    ) -> dict[str, Any] | None:
+        for date_begin, date_end in self._query_windows(inbound_plan_name):
+            records = self._load_plan_window(
+                sid=sid,
+                inbound_plan_name=inbound_plan_name,
+                date_begin=date_begin,
+                date_end=date_end,
+            )
+            exact_by_id: dict[str, dict[str, Any]] = {}
+            for record in records:
+                if record.get("planName") != inbound_plan_name:
+                    continue
+                inbound_plan_id = self._required_text(record, "inboundPlanId")
+                exact_by_id[inbound_plan_id] = record
+            if len(exact_by_id) > 1:
+                raise AmbiguousNewStaError(
+                    f"New STA name has {len(exact_by_id)} exact matches: "
+                    f"{inbound_plan_name}"
+                )
+            if exact_by_id:
+                return next(iter(exact_by_id.values()))
+        return None
+
+    def _load_plan_window(
+        self,
+        *,
+        sid: int,
+        inbound_plan_name: str,
+        date_begin: date,
+        date_end: date,
+    ) -> list[dict[str, Any]]:
+        base_payload = {
+            "page_size": self.PAGE_SIZE,
+            "dateBegin": date_begin.isoformat(),
+            "dateEnd": date_end.isoformat(),
+            "dateType": self.DATE_TYPE,
+            "planName": inbound_plan_name,
+            "sids": [sid],
+            "sortField": "gmtCreate",
+            "sortType": "desc",
+        }
+        first = self._post(self.PAGE_PATH, {**base_payload, "page": 1})
+        records = list(first.get("records") or first.get("list") or [])
+        try:
+            total = int(first.get("total") or len(records))
+        except (TypeError, ValueError) as exc:
+            raise LingxingGatewayError("Lingxing page total must be an integer") from exc
+        page_count = max(1, math.ceil(total / self.PAGE_SIZE))
+        for page in range(2, page_count + 1):
+            data = self._post(self.PAGE_PATH, {**base_payload, "page": page})
+            records.extend(data.get("records") or data.get("list") or [])
+        return records
+
+    def _query_windows(self, inbound_plan_name: str) -> tuple[tuple[date, date], ...]:
+        today = self._today_provider()
+        fallback = (today - timedelta(days=90), today)
+        parsed = self._parse_sta_date(inbound_plan_name)
+        if parsed is None:
+            return (fallback,)
+        week = (parsed - timedelta(days=3), parsed + timedelta(days=3))
+        return (week,) if week == fallback else (week, fallback)
+
+    @classmethod
+    def _parse_sta_date(cls, inbound_plan_name: str) -> date | None:
+        match = cls._STA_DATE_PATTERN.match(inbound_plan_name)
+        if not match:
+            return None
+        try:
+            return datetime.strptime(match.group("date"), "%y%m%d").date()
+        except ValueError:
+            return None
 
     def list_shipment_ids(self, *, sid: int, inbound_plan_id: str) -> frozenset[str]:
         data = self._post(

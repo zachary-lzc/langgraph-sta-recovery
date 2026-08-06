@@ -97,6 +97,83 @@ ALLOW_DATABASE_WRITES=false
 
 `.env.example` 只有占位符；项目不会提交或输出 SecretStr 的真实值。
 
+## 交互式全流程演练（推荐先使用）
+
+演练控制台只启动一次，随后可以连续输入异常问题：
+
+```bash
+uv run sta-recovery demo console
+```
+
+启动后会显示：
+
+```text
+STA 异常演练系统 [SIMULATION]
+不会连接 MySQL、领星或 Pulsar；真实智谱是唯一允许的网络调用。
+
+请输入异常问题：
+>
+```
+
+可以直接输入自然语言：
+
+```text
+旧 STA SIM-OLD-001 创建货件失败，需要迁移到 SIM-NEW-001，
+并把 SKU-A 全部移除。模拟第一次上传失败后自动重试。
+```
+
+智谱只把描述整理成候选字段。程序会展示旧 STA、新 STA、目标 SKU、原因和模拟场景；缺少关键字段时继续询问，只有人工输入 `yes` 后才会创建案件。
+
+Graph 使用和线上相同的 Node、Edge、State、Command、interrupt 和 checkpoint：
+
+```text
+自然语言输入
+  → 智谱整理并由人工确认
+  → 合成本地商品、拣货明细和箱子
+  → 真实 Graph 运行至 approval interrupt
+  → approve / revise / reject
+  → 模拟事务
+  → 模拟 sta_upload_packing
+  → 自动恢复 upload_wait
+  → 模拟新 shipment 和箱子匹配
+  → 模拟 upload_sta_delivery
+  → 自动恢复 delivery_wait
+  → COMPLETED 或 MANUAL_INTERVENTION
+  → 返回提示符，等待下一个案件
+```
+
+控制台命令：
+
+```text
+/help                    查看命令
+/list                    列出本地模拟案件
+/inspect <thread_id>     查看 State、模拟数据和事件记录
+/exit                    关闭控制台
+```
+
+模拟案件持久化在：
+
+```text
+.data/simulation/checkpoints.sqlite
+.data/simulation/cases/<thread_id>.json
+```
+
+案件 JSON 会保存修改前数据、当前商品和箱子、模拟消息、shipment、幂等事务结果以及事件时间线。退出控制台不会丢失案件。
+
+### 演练安全边界
+
+`demo console` 使用专门的模拟设置，只读取：
+
+```text
+ZHIPU_API_KEY
+ZHIPU_BASE_URL
+ZHIPU_CHAT_MODEL
+```
+
+它不会加载生产 `RuntimeSettings`，不会构造 `SqlAlchemyStaRepository`、`LingxingGatewayClient` 或 `PulsarEventPublisher`。即使 `.env` 中存在真实数据库、领星和 Pulsar 配置，演练路径也不会初始化这些连接。
+
+智谱只能整理输入和解释确定性方案，不能修改模拟数据、生成执行 SQL、批准方案或控制 Graph 路由。
+
 ## 初始化幂等表
 
 该命令只创建 `langgraph_sta_recovery_execution`，不会修改现有业务表：

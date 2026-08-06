@@ -329,13 +329,17 @@ git commit -m "feat: auto-drive simulated STA recovery"
 
 ```python
 def test_issue_parser_returns_candidate_without_inventing_missing_fields():
-    parser = ZhipuIssueParser(StubStructuredModel({
-        "old_sta_name": "OLD",
-        "new_sta_name": None,
-        "target_skus": ["SKU-A"],
-        "reason": "remove",
-        "profile": "success",
-    }))
+    parser = ZhipuIssueParser(
+        StubStructuredModel(
+            {
+                "old_sta_name": "OLD",
+                "new_sta_name": None,
+                "target_skus": ["SKU-A"],
+                "reason": "remove",
+                "profile": "success",
+            }
+        )
+    )
     draft = parser.parse("旧单 OLD 的 SKU-A 有问题")
     assert draft.new_sta_name is None
     assert draft.missing_fields() == ("new_sta_name",)

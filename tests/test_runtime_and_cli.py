@@ -58,6 +58,14 @@ def test_cli_help_never_requires_dotenv() -> None:
     assert "resume" in result.stdout
     assert "inspect" in result.stdout
     assert "db-init" in result.stdout
+    assert "demo" in result.stdout
+
+
+def test_demo_help_registers_long_running_console_without_dotenv() -> None:
+    result = CliRunner().invoke(app, ["demo", "--help"])
+
+    assert result.exit_code == 0
+    assert "console" in result.stdout
 
 
 def test_cli_inspect_reads_simulated_checkpoint_without_dotenv(

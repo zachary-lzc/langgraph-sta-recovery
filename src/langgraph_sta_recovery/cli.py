@@ -15,11 +15,15 @@ from langgraph_sta_recovery.adapters.mysql import (
 from langgraph_sta_recovery.config import RuntimeSettings, load_runtime_settings
 from langgraph_sta_recovery.graph import build_graph
 from langgraph_sta_recovery.runtime import open_runtime_resources, open_sqlite_checkpointer
+from langgraph_sta_recovery.simulation.config import load_simulation_settings
+from langgraph_sta_recovery.simulation.console import run_simulation_console
 
 app = typer.Typer(
     no_args_is_help=True,
     help="Human-approved LangGraph workflow for STA exception recovery.",
 )
+demo_app = typer.Typer(help="Production-isolated local simulation tools.")
+app.add_typer(demo_app, name="demo")
 
 
 class ResumeAction(StrEnum):
@@ -145,6 +149,14 @@ def inspect(
             "pending_writes": checkpoint.pending_writes,
         }
     )
+
+
+@demo_app.command("console")
+def demo_console() -> None:
+    """Start one long-running natural-language simulation console."""
+
+    settings = load_simulation_settings()
+    run_simulation_console(settings)
 
 
 @app.command("db-init")

@@ -38,9 +38,7 @@ def test_code_zero_is_success() -> None:
         )
 
     client = make_client(handler)
-    assert client.list_shipment_ids(sid=1001, inbound_plan_id="new-id") == {
-        "SHIP-1"
-    }
+    assert client.list_shipment_ids(sid=1001, inbound_plan_id="new-id") == {"SHIP-1"}
 
 
 def test_business_error_prefers_msg() -> None:
@@ -71,9 +69,7 @@ def test_business_error_prefers_msg() -> None:
 
 ```python
 code_success = body.get("code") in (0, "0")
-legacy_success = any(
-    body.get(key) is True for key in ("isSuccess", "is_success", "success")
-)
+legacy_success = any(body.get(key) is True for key in ("isSuccess", "is_success", "success"))
 if not code_success and not legacy_success:
     message = body.get("msg") or body.get("message") or "Lingxing request failed"
     raise LingxingGatewayError(str(message))
@@ -151,9 +147,7 @@ def make_client(handler, *, today=date(2026, 8, 6)) -> LingxingGatewayClient:
 ```python
 assert page_payloads[0]["page"] == 1
 assert page_payloads[1]["page"] == 2
-assert {
-    key: value for key, value in page_payloads[0].items() if key != "page"
-} == {
+assert {key: value for key, value in page_payloads[0].items() if key != "page"} == {
     key: value for key, value in page_payloads[1].items() if key != "page"
 }
 ```
@@ -286,9 +280,7 @@ Mock 按顺序只接受：
 增加：
 
 ```python
-PACKING_ITEMS_PATH = (
-    "/lingxing/amzStaServer/openapi/inbound-packing/listPackingGroupItems"
-)
+PACKING_ITEMS_PATH = "/lingxing/amzStaServer/openapi/inbound-packing/listPackingGroupItems"
 ```
 
 先调用 `PACKING_ITEMS_PATH` 并要求唯一组；再把该 ID 放入 `packingGroupIdList` 调用 `PACKING_PATH`。验证第二次响应恰好一组且 ID 相同，否则抛出 `InvalidPackingGroupError`。

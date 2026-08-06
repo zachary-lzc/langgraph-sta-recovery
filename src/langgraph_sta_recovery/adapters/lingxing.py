@@ -36,6 +36,7 @@ class LingxingGatewayClient:
 
     PAGE_PATH = "/lingxing/amzStaServer/openapi/inbound-plan/page"
     DETAIL_PATH = "/lingxing/amzStaServer/openapi/inbound-plan/detail"
+    PACKING_ITEMS_PATH = "/lingxing/amzStaServer/openapi/inbound-packing/listPackingGroupItems"
     PACKING_PATH = "/lingxing/amzStaServer/openapi/inbound-plan/listInboundPlanGroupPacking"
     TASK_PATH = "/lingxing/amzStaServer/openapi/task-plan/operate"
     PAGE_SIZE = 50
@@ -80,21 +81,40 @@ class LingxingGatewayClient:
         if record is None:
             raise NewStaNotFoundError(f"New STA not found: {inbound_plan_name}")
         inbound_plan_id = self._required_text(record, "inboundPlanId")
-        packing_data = self._post(
-            self.PACKING_PATH,
+        discovered_data = self._post(
+            self.PACKING_ITEMS_PATH,
             {"sid": sid, "inboundPlanId": inbound_plan_id},
         )
-        groups = packing_data.get("packingGroupList") or []
-        if len(groups) != 1:
+        discovered_group = self._require_one_packing_group(
+            discovered_data,
+            inbound_plan_id=inbound_plan_id,
+            stage="discovered",
+        )
+        discovered_group_id = self._required_text(discovered_group, "packingGroupId")
+        packing_data = self._post(
+            self.PACKING_PATH,
+            {
+                "sid": sid,
+                "inboundPlanId": inbound_plan_id,
+                "packingGroupIdList": [discovered_group_id],
+            },
+        )
+        verified_group = self._require_one_packing_group(
+            packing_data,
+            inbound_plan_id=inbound_plan_id,
+            stage="verified",
+        )
+        verified_group_id = self._required_text(verified_group, "packingGroupId")
+        if verified_group_id != discovered_group_id:
             raise InvalidPackingGroupError(
-                f"Expected one packing group for {inbound_plan_id}, got {len(groups)}"
+                f"Packing group mismatch for {inbound_plan_id}: "
+                f"discovered {discovered_group_id}, verified {verified_group_id}"
             )
-        packing_group_id = self._required_text(groups[0], "packingGroupId")
         return NewStaContext(
             inbound_plan_id=inbound_plan_id,
             inbound_plan_name=inbound_plan_name,
             sid=sid,
-            packing_group_id=packing_group_id,
+            packing_group_id=verified_group_id,
             status=str(record.get("status") or "UNKNOWN"),
         )
 
@@ -119,8 +139,7 @@ class LingxingGatewayClient:
                 exact_by_id[inbound_plan_id] = record
             if len(exact_by_id) > 1:
                 raise AmbiguousNewStaError(
-                    f"New STA name has {len(exact_by_id)} exact matches: "
-                    f"{inbound_plan_name}"
+                    f"New STA name has {len(exact_by_id)} exact matches: {inbound_plan_name}"
                 )
             if exact_by_id:
                 return next(iter(exact_by_id.values()))
@@ -164,6 +183,20 @@ class LingxingGatewayClient:
             return (fallback,)
         week = (parsed - timedelta(days=3), parsed + timedelta(days=3))
         return (week,) if week == fallback else (week, fallback)
+
+    @staticmethod
+    def _require_one_packing_group(
+        data: dict[str, Any],
+        *,
+        inbound_plan_id: str,
+        stage: str,
+    ) -> dict[str, Any]:
+        groups = data.get("packingGroupList") or []
+        if len(groups) != 1:
+            raise InvalidPackingGroupError(
+                f"Expected one {stage} packing group for {inbound_plan_id}, got {len(groups)}"
+            )
+        return groups[0]
 
     @classmethod
     def _parse_sta_date(cls, inbound_plan_name: str) -> date | None:

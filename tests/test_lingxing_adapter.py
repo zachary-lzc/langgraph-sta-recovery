@@ -31,34 +31,42 @@ def success(data: dict) -> httpx.Response:
     return httpx.Response(200, json={"code": 0, "message": "操作成功", "data": data})
 
 
-def test_find_new_sta_requires_one_exact_name_and_one_packing_group() -> None:
+def test_packing_group_is_discovered_then_verified() -> None:
+    paths: list[str] = []
+
     def handler(request: httpx.Request) -> httpx.Response:
+        paths.append(request.url.path)
         if request.url.path.endswith("/inbound-plan/page"):
-            return httpx.Response(
-                200,
-                json={
-                    "isSuccess": True,
-                    "data": {
-                        "records": [
-                            {
-                                "inboundPlanId": "new-id",
-                                "planName": "NEW-STA",
-                                "status": "WORKING",
-                            }
-                        ]
-                    },
-                },
+            return success(
+                {
+                    "total": 1,
+                    "records": [
+                        {
+                            "inboundPlanId": "new-id",
+                            "planName": "NEW-STA",
+                            "status": "WORKING",
+                        }
+                    ],
+                }
+            )
+        if request.url.path.endswith("/inbound-packing/listPackingGroupItems"):
+            return success(
+                {
+                    "inboundPlanId": "new-id",
+                    "packingGroupList": [{"packingGroupId": "new-group"}],
+                }
             )
         if request.url.path.endswith("/listInboundPlanGroupPacking"):
-            return httpx.Response(
-                200,
-                json={
-                    "isSuccess": True,
-                    "data": {
-                        "inboundPlanId": "new-id",
-                        "packingGroupList": [{"packingGroupId": "new-group"}],
-                    },
-                },
+            assert json.loads(request.content) == {
+                "sid": 1001,
+                "inboundPlanId": "new-id",
+                "packingGroupIdList": ["new-group"],
+            }
+            return success(
+                {
+                    "inboundPlanId": "new-id",
+                    "packingGroupList": [{"packingGroupId": "new-group"}],
+                }
             )
         raise AssertionError(f"Unexpected path: {request.url.path}")
 
@@ -68,6 +76,71 @@ def test_find_new_sta_requires_one_exact_name_and_one_packing_group() -> None:
 
     assert result.inbound_plan_id == "new-id"
     assert result.packing_group_id == "new-group"
+    assert paths == [
+        "/lingxing/amzStaServer/openapi/inbound-plan/page",
+        "/lingxing/amzStaServer/openapi/inbound-packing/listPackingGroupItems",
+        "/lingxing/amzStaServer/openapi/inbound-plan/listInboundPlanGroupPacking",
+    ]
+
+
+@pytest.mark.parametrize(
+    ("groups", "expected_count"),
+    [
+        ([], 0),
+        ([{"packingGroupId": "GROUP-1"}, {"packingGroupId": "GROUP-2"}], 2),
+    ],
+)
+def test_non_unique_discovered_packing_groups_are_rejected(groups, expected_count) -> None:
+    packing_verification_called = False
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        nonlocal packing_verification_called
+        if request.url.path.endswith("/inbound-plan/page"):
+            return success(
+                {
+                    "total": 1,
+                    "records": [{"inboundPlanId": "new-id", "planName": "NEW-STA"}],
+                }
+            )
+        if request.url.path.endswith("/inbound-packing/listPackingGroupItems"):
+            return success({"packingGroupList": groups})
+        if request.url.path.endswith("/listInboundPlanGroupPacking"):
+            packing_verification_called = True
+        raise AssertionError(f"Unexpected path: {request.url.path}")
+
+    client = make_client(handler)
+
+    with pytest.raises(
+        lingxing_module.InvalidPackingGroupError,
+        match=f"got {expected_count}",
+    ):
+        client.find_new_sta_by_exact_name(sid=1001, inbound_plan_name="NEW-STA")
+
+    assert packing_verification_called is False
+
+
+def test_verified_packing_group_must_match_discovered_id() -> None:
+    def handler(request: httpx.Request) -> httpx.Response:
+        if request.url.path.endswith("/inbound-plan/page"):
+            return success(
+                {
+                    "total": 1,
+                    "records": [{"inboundPlanId": "new-id", "planName": "NEW-STA"}],
+                }
+            )
+        if request.url.path.endswith("/inbound-packing/listPackingGroupItems"):
+            return success({"packingGroupList": [{"packingGroupId": "GROUP-1"}]})
+        if request.url.path.endswith("/listInboundPlanGroupPacking"):
+            return success({"packingGroupList": [{"packingGroupId": "GROUP-2"}]})
+        raise AssertionError(f"Unexpected path: {request.url.path}")
+
+    client = make_client(handler)
+
+    with pytest.raises(
+        lingxing_module.InvalidPackingGroupError,
+        match="GROUP-1.*GROUP-2",
+    ):
+        client.find_new_sta_by_exact_name(sid=1001, inbound_plan_name="NEW-STA")
 
 
 def test_find_new_sta_rejects_multiple_exact_matches() -> None:
@@ -115,6 +188,8 @@ def test_name_date_window_reads_every_page_and_deduplicates_same_id() -> None:
                     ],
                 }
             )
+        if request.url.path.endswith("/inbound-packing/listPackingGroupItems"):
+            return success({"packingGroupList": [{"packingGroupId": "new-group"}]})
         if request.url.path.endswith("/listInboundPlanGroupPacking"):
             return success(
                 {
@@ -133,9 +208,9 @@ def test_name_date_window_reads_every_page_and_deduplicates_same_id() -> None:
 
     assert result.inbound_plan_id == "new-id"
     assert [payload["page"] for payload in page_payloads] == [1, 2]
-    assert {
-        key: value for key, value in page_payloads[0].items() if key != "page"
-    } == {key: value for key, value in page_payloads[1].items() if key != "page"}
+    assert {key: value for key, value in page_payloads[0].items() if key != "page"} == {
+        key: value for key, value in page_payloads[1].items() if key != "page"
+    }
 
 
 def test_week_window_miss_falls_back_to_ninety_days() -> None:
@@ -159,6 +234,8 @@ def test_week_window_miss_falls_back_to_ninety_days() -> None:
                     ],
                 }
             )
+        if request.url.path.endswith("/inbound-packing/listPackingGroupItems"):
+            return success({"packingGroupList": [{"packingGroupId": "new-group"}]})
         if request.url.path.endswith("/listInboundPlanGroupPacking"):
             return success({"packingGroupList": [{"packingGroupId": "new-group"}]})
         raise AssertionError(f"Unexpected path: {request.url.path}")
@@ -170,9 +247,7 @@ def test_week_window_miss_falls_back_to_ninety_days() -> None:
         inbound_plan_name="RP260529009-NEW",
     )
 
-    assert [
-        (payload["dateBegin"], payload["dateEnd"]) for payload in page_payloads
-    ] == [
+    assert [(payload["dateBegin"], payload["dateEnd"]) for payload in page_payloads] == [
         ("2026-05-26", "2026-06-01"),
         ("2026-05-08", "2026-08-06"),
     ]
@@ -197,6 +272,8 @@ def test_missing_name_date_uses_one_recent_page_when_total_is_fifty() -> None:
                     ],
                 }
             )
+        if request.url.path.endswith("/inbound-packing/listPackingGroupItems"):
+            return success({"packingGroupList": [{"packingGroupId": "new-group"}]})
         if request.url.path.endswith("/listInboundPlanGroupPacking"):
             return success({"packingGroupList": [{"packingGroupId": "new-group"}]})
         raise AssertionError(f"Unexpected path: {request.url.path}")

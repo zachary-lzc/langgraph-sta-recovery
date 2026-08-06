@@ -1,0 +1,12 @@
+.env
+.data/
+.venv/
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.ruff_cache/
+.coverage
+htmlcov/
+.idea/
+.DS_Store
+

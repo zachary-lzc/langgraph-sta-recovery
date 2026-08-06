@@ -156,9 +156,10 @@ class SqlAlchemyStaRepository:
         inbound_plan_id: str,
         target_skus: tuple[str, ...],
     ) -> RepairSnapshot:
-        context_rows = connection.execute(
-            text(
-                """
+        context_rows = (
+            connection.execute(
+                text(
+                    """
                 SELECT DISTINCT
                     w.id AS wave_id,
                     w.wave_picking_no,
@@ -175,18 +176,22 @@ class SqlAlchemyStaRepository:
                   AND p.is_delete = 0
                   AND w.is_delete = 0
                 """
-            ),
-            {"inbound_plan_id": inbound_plan_id},
-        ).mappings().all()
+                ),
+                {"inbound_plan_id": inbound_plan_id},
+            )
+            .mappings()
+            .all()
+        )
         if not context_rows:
             raise DataNotFoundError(f"STA context not found: {inbound_plan_id}")
         if len(context_rows) != 1:
             raise AmbiguousStaError(f"STA maps to {len(context_rows)} waves: {inbound_plan_id}")
         old_sta = self._old_sta_from_row(context_rows[0])
 
-        product_rows = connection.execute(
-            text(
-                """
+        product_rows = (
+            connection.execute(
+                text(
+                    """
                 SELECT id, sku, inbound_plan_id, inbound_plan_name, packing_group_id,
                        shipment_plan_quantity, sid
                 FROM sta_shipments_plan_product
@@ -194,9 +199,12 @@ class SqlAlchemyStaRepository:
                   AND is_delete = 0
                 ORDER BY id
                 """
-            ),
-            {"inbound_plan_id": inbound_plan_id},
-        ).mappings().all()
+                ),
+                {"inbound_plan_id": inbound_plan_id},
+            )
+            .mappings()
+            .all()
+        )
         products = tuple(_product(row) for row in product_rows)
         targets = frozenset(target_skus)
         target_products = tuple(product for product in products if product.sku in targets)
@@ -205,18 +213,22 @@ class SqlAlchemyStaRepository:
         if missing_skus:
             raise MissingTargetSkuError(f"Target SKUs not found: {', '.join(missing_skus)}")
 
-        detail_rows = connection.execute(
-            text(
-                """
+        detail_rows = (
+            connection.execute(
+                text(
+                    """
                 SELECT id, shipments_plan_product_id, wave_picking_no, picking_list_no,
                        picking_box_no, serial_number, total_number
                 FROM sta_picking_detail
                 WHERE wave_picking_no = :wave_picking_no
                 ORDER BY id
                 """
-            ),
-            {"wave_picking_no": old_sta.wave_picking_no},
-        ).mappings().all()
+                ),
+                {"wave_picking_no": old_sta.wave_picking_no},
+            )
+            .mappings()
+            .all()
+        )
         all_details = tuple(_detail(row) for row in detail_rows)
         target_product_ids = {product.id for product in target_products}
         target_details = tuple(
@@ -225,9 +237,10 @@ class SqlAlchemyStaRepository:
             if detail.shipments_plan_product_id in target_product_ids
         )
 
-        box_rows = connection.execute(
-            text(
-                """
+        box_rows = (
+            connection.execute(
+                text(
+                    """
                 SELECT id, wave_picking_no, picking_list_no, picking_box_no, serial_number,
                        fba_shipment_id, fba_box_id, fba_box_packing_id,
                        fba_shipment_box_no, local_box_id, update_weight_flag
@@ -235,14 +248,15 @@ class SqlAlchemyStaRepository:
                 WHERE wave_picking_no = :wave_picking_no
                 ORDER BY id
                 """
-            ),
-            {"wave_picking_no": old_sta.wave_picking_no},
-        ).mappings().all()
+                ),
+                {"wave_picking_no": old_sta.wave_picking_no},
+            )
+            .mappings()
+            .all()
+        )
         boxes = tuple(_box(row) for row in box_rows)
         target_detail_ids = {detail.id for detail in target_details}
-        affected_keys = {
-            (detail.picking_box_no, detail.serial_number) for detail in target_details
-        }
+        affected_keys = {(detail.picking_box_no, detail.serial_number) for detail in target_details}
         remaining_keys = {
             (detail.picking_box_no, detail.serial_number)
             for detail in all_details
@@ -273,16 +287,20 @@ class SqlAlchemyStaRepository:
     ) -> UploadProgress:
         del tenant_id, new_inbound_plan_id
         with self.engine.connect() as connection:
-            row = connection.execute(
-                text(
-                    """
+            row = (
+                connection.execute(
+                    text(
+                        """
                     SELECT task_id, error_msg
                     FROM sta_wave
                     WHERE wave_picking_no = :wave_picking_no AND is_delete = 0
                     """
-                ),
-                {"wave_picking_no": wave_picking_no},
-            ).mappings().one_or_none()
+                    ),
+                    {"wave_picking_no": wave_picking_no},
+                )
+                .mappings()
+                .one_or_none()
+            )
         if row is None:
             raise DataNotFoundError(f"Wave not found: {wave_picking_no}")
         if row["error_msg"]:
@@ -360,9 +378,10 @@ class SqlAlchemyStaRepository:
 
     def _load_valid_boxes(self, wave_picking_no: str) -> tuple[BoxSnapshot, ...]:
         with self.engine.connect() as connection:
-            rows = connection.execute(
-                text(
-                    """
+            rows = (
+                connection.execute(
+                    text(
+                        """
                     SELECT id, wave_picking_no, picking_list_no, picking_box_no, serial_number,
                            fba_shipment_id, fba_box_id, fba_box_packing_id,
                            fba_shipment_box_no, local_box_id, update_weight_flag
@@ -371,9 +390,12 @@ class SqlAlchemyStaRepository:
                       AND serial_number != 0
                     ORDER BY id
                     """
-                ),
-                {"wave_picking_no": wave_picking_no},
-            ).mappings().all()
+                    ),
+                    {"wave_picking_no": wave_picking_no},
+                )
+                .mappings()
+                .all()
+            )
         return tuple(_box(row) for row in rows)
 
     def execute_remove_skus(
@@ -535,9 +557,7 @@ class SqlAlchemyStaRepository:
                     WHERE id IN :ids AND update_weight_flag = 0
                     """
                 ).bindparams(bindparam("ids", expanding=True))
-                reset = connection.execute(
-                    statement, {"ids": plan.reset_box_ids}
-                ).scalar_one()
+                reset = connection.execute(statement, {"ids": plan.reset_box_ids}).scalar_one()
                 if reset != len(plan.reset_box_ids):
                     errors.append("not all retained boxes have a fresh delivery baseline")
         return tuple(errors)

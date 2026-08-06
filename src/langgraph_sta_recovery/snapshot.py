@@ -42,4 +42,3 @@ def calculate_snapshot_hash(
         separators=(",", ":"),
     ).encode("utf-8")
     return hashlib.sha256(payload).hexdigest()
-

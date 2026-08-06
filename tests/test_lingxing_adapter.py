@@ -130,4 +130,3 @@ def test_task_status_matches_existing_java_semantics(raw_status, expected) -> No
     client = make_client(handler)
 
     assert client.get_task_status(sid=1001, task_id="TASK-1").status is expected
-

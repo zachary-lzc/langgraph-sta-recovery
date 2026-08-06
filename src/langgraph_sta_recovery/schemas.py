@@ -184,4 +184,3 @@ class WaitRequest(FrozenModel):
     next_check_at: datetime
     attempts: int
     message: str
-

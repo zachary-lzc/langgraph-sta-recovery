@@ -62,4 +62,3 @@ class StaRecoveryState(TypedDict, total=False):
     terminal_reason: str | None
     error: str | None
     audit_events: Annotated[list[dict[str, Any]], append_items]
-

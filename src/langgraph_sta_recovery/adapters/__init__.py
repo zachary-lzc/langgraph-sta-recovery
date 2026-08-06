@@ -1,2 +1,1 @@
 """Real runtime integration adapters."""
-

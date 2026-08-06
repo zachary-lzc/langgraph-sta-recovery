@@ -100,4 +100,3 @@ class StaRecoveryEventPublisher(Protocol):
 
 class PlanExplainer(Protocol):
     def explain(self, plan: RemovalRepairPlan) -> str: ...
-

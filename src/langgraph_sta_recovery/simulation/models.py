@@ -1,0 +1,105 @@
+"""Pydantic values persisted by the production-isolated simulation runtime."""
+
+from datetime import UTC, datetime
+from enum import StrEnum
+from typing import Any, Self
+
+from pydantic import BaseModel, Field, field_validator, model_validator
+
+from langgraph_sta_recovery.schemas import (
+    BoxSnapshot,
+    NewStaContext,
+    OldStaContext,
+    PickingDetailSnapshot,
+    ProductSnapshot,
+    ProgressStatus,
+    PublishedMessage,
+    RepairExecutionResult,
+)
+
+
+class SimulationProfile(StrEnum):
+    SUCCESS = "success"
+    SNAPSHOT_CHANGE = "snapshot_change"
+    UPLOAD_RETRY = "upload_retry"
+    MATCHING_DELAY = "matching_delay"
+    DELIVERY_FAILURE = "delivery_failure"
+
+
+class ConfirmedSimulationInput(BaseModel):
+    """Operator-confirmed business keys used to seed one synthetic case."""
+
+    old_sta_name: str
+    new_sta_name: str
+    target_skus: tuple[str, ...]
+    reason: str
+    profile: SimulationProfile = SimulationProfile.SUCCESS
+
+    @field_validator("old_sta_name", "new_sta_name", "reason")
+    @classmethod
+    def require_text(cls, value: str, info) -> str:
+        normalized = value.strip()
+        if not normalized:
+            raise ValueError(f"{info.field_name} is required")
+        return normalized
+
+    @field_validator("target_skus")
+    @classmethod
+    def normalize_target_skus(cls, value: tuple[str, ...]) -> tuple[str, ...]:
+        normalized = tuple(dict.fromkeys(sku.strip() for sku in value if sku.strip()))
+        if not normalized:
+            raise ValueError("at least one target SKU is required")
+        return normalized
+
+    @model_validator(mode="after")
+    def require_different_sta_names(self) -> Self:
+        if self.old_sta_name == self.new_sta_name:
+            raise ValueError("old and new STA names must differ")
+        return self
+
+
+class SimulationBehavior(BaseModel):
+    """Deterministic external-system behavior selected for one exercise."""
+
+    mutate_snapshot_after_approval: bool = False
+    upload_failures_before_success: int = 0
+    upload_pending_checks: int = 0
+    matching_pending_checks: int = 0
+    delivery_failures_before_success: int = 0
+    delivery_pending_checks: int = 0
+
+
+class SimulationEvent(BaseModel):
+    kind: str
+    details: dict[str, Any] = Field(default_factory=dict)
+    occurred_at: datetime = Field(default_factory=lambda: datetime.now(UTC))
+
+
+class SimulationWorld(BaseModel):
+    """Mutable synthetic business world backing all simulation ports."""
+
+    thread_id: str
+    case_input: ConfirmedSimulationInput
+    old_sta: OldStaContext
+    new_sta: NewStaContext
+    current_wave_inbound_plan_id: str
+    behavior: SimulationBehavior = Field(default_factory=SimulationBehavior)
+    products: list[ProductSnapshot] = Field(default_factory=list)
+    picking_details: list[PickingDetailSnapshot] = Field(default_factory=list)
+    boxes: list[BoxSnapshot] = Field(default_factory=list)
+    initial_data: dict[str, Any] = Field(default_factory=dict)
+    shipment_ids: set[str] = Field(default_factory=set)
+    upload_status: ProgressStatus = ProgressStatus.NOT_STARTED
+    upload_task_id: str | None = None
+    upload_error: str | None = None
+    upload_publish_count: int = 0
+    upload_check_count: int = 0
+    matching_check_count: int = 0
+    delivery_status: ProgressStatus = ProgressStatus.NOT_STARTED
+    delivery_publish_count: int = 0
+    delivery_check_count: int = 0
+    published_messages: list[PublishedMessage] = Field(default_factory=list)
+    repair_executions: dict[str, RepairExecutionResult] = Field(default_factory=dict)
+    snapshot_load_count: int = 0
+    snapshot_mutation_applied: bool = False
+    timeline: list[SimulationEvent] = Field(default_factory=list)

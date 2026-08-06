@@ -1,0 +1,87 @@
+from pathlib import Path
+
+import pytest
+from typer.testing import CliRunner
+
+from langgraph_sta_recovery.cli import app, ensure_resume_is_safe
+from langgraph_sta_recovery.config import RuntimeSettings
+from langgraph_sta_recovery.graph import build_graph
+from langgraph_sta_recovery.runtime import open_sqlite_checkpointer
+
+
+def settings_values(tmp_path: Path) -> dict[str, object]:
+    return {
+        "mysql_url": "mysql+pymysql://user:password@127.0.0.1:3306/storage",
+        "lingxing_base_url": "http://127.0.0.1:8080",
+        "pulsar_service_url": "pulsar://127.0.0.1:6650",
+        "zhipu_api_key": "test-secret",
+        "zhipu_base_url": "https://open.bigmodel.cn/api/paas/v4/",
+        "zhipu_chat_model": "glm-4-flash",
+        "checkpoint_db_path": tmp_path / "nested" / "checkpoints.sqlite",
+    }
+
+
+def test_sqlite_checkpointer_creates_parent_without_loading_env(tmp_path: Path) -> None:
+    path = tmp_path / "nested" / "checkpoints.sqlite"
+
+    with open_sqlite_checkpointer(path) as saver:
+        assert saver.conn.execute("SELECT 1").fetchone() == (1,)
+
+    assert path.exists()
+
+
+def test_approval_resume_requires_both_write_guards(tmp_path: Path) -> None:
+    settings = RuntimeSettings(_env_file=None, **settings_values(tmp_path))
+
+    with pytest.raises(ValueError, match="ALLOW_DATABASE_WRITES"):
+        ensure_resume_is_safe(settings, action="approve", confirm_live_write=True)
+
+    enabled = settings.model_copy(update={"allow_database_writes": True})
+    with pytest.raises(ValueError, match="confirm-live-write"):
+        ensure_resume_is_safe(enabled, action="approve", confirm_live_write=False)
+
+    ensure_resume_is_safe(enabled, action="approve", confirm_live_write=True)
+
+
+def test_non_approval_resume_does_not_require_database_write_guard(tmp_path: Path) -> None:
+    settings = RuntimeSettings(_env_file=None, **settings_values(tmp_path))
+
+    ensure_resume_is_safe(settings, action="check", confirm_live_write=False)
+    ensure_resume_is_safe(settings, action="reject", confirm_live_write=False)
+
+
+def test_cli_help_never_requires_dotenv() -> None:
+    result = CliRunner().invoke(app, ["--help"])
+
+    assert result.exit_code == 0
+    assert "start" in result.stdout
+    assert "resume" in result.stdout
+    assert "inspect" in result.stdout
+    assert "db-init" in result.stdout
+
+
+def test_cli_inspect_reads_simulated_checkpoint_without_dotenv(
+    tmp_path: Path,
+    fakes,
+    valid_input,
+) -> None:
+    path = tmp_path / "checkpoints.sqlite"
+    config = {"configurable": {"thread_id": valid_input["exception_id"]}}
+    with open_sqlite_checkpointer(path) as saver:
+        graph = build_graph(services=fakes.services, checkpointer=saver)
+        graph.invoke(valid_input, config=config)
+
+    result = CliRunner().invoke(
+        app,
+        [
+            "inspect",
+            "--thread-id",
+            valid_input["exception_id"],
+            "--checkpoint-db",
+            str(path),
+        ],
+    )
+
+    assert result.exit_code == 0
+    assert '"workflow_stage": "approval"' in result.stdout
+    assert '"exception_id": "EX-1"' in result.stdout

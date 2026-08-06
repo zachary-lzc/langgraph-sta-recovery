@@ -185,9 +185,7 @@ def test_append_items_does_not_mutate_inputs():
 
 
 def test_snapshot_hash_is_stable_when_rows_arrive_in_different_order(snapshot):
-    reversed_snapshot = snapshot.model_copy(
-        update={"products": tuple(reversed(snapshot.products))}
-    )
+    reversed_snapshot = snapshot.model_copy(update={"products": tuple(reversed(snapshot.products))})
     assert calculate_snapshot_hash(snapshot) == calculate_snapshot_hash(reversed_snapshot)
 ```
 
@@ -365,24 +363,30 @@ git commit -m "feat: add guarded MySQL recovery repository"
 
 ```python
 def test_find_new_sta_requires_one_exact_name(httpx_mock):
-    httpx_mock.add_response(json={
-        "isSuccess": True,
-        "data": {"records": [
-            {"inboundPlanId": "new-id", "planName": "NEW-STA", "status": "WORKING"}
-        ]},
-    })
+    httpx_mock.add_response(
+        json={
+            "isSuccess": True,
+            "data": {
+                "records": [{"inboundPlanId": "new-id", "planName": "NEW-STA", "status": "WORKING"}]
+            },
+        }
+    )
     result = client.find_new_sta_by_exact_name(sid=1001, inbound_plan_name="NEW-STA")
     assert result.inbound_plan_id == "new-id"
 
 
 def test_find_new_sta_rejects_multiple_exact_matches(httpx_mock):
-    httpx_mock.add_response(json={
-        "isSuccess": True,
-        "data": {"records": [
-            {"inboundPlanId": "new-id-1", "planName": "NEW-STA", "status": "WORKING"},
-            {"inboundPlanId": "new-id-2", "planName": "NEW-STA", "status": "WORKING"},
-        ]},
-    })
+    httpx_mock.add_response(
+        json={
+            "isSuccess": True,
+            "data": {
+                "records": [
+                    {"inboundPlanId": "new-id-1", "planName": "NEW-STA", "status": "WORKING"},
+                    {"inboundPlanId": "new-id-2", "planName": "NEW-STA", "status": "WORKING"},
+                ]
+            },
+        }
+    )
     with pytest.raises(AmbiguousNewStaError):
         client.find_new_sta_by_exact_name(sid=1001, inbound_plan_name="NEW-STA")
 ```

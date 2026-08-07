@@ -94,6 +94,50 @@ def test_console_handles_case_then_returns_to_main_prompt(tmp_path: Path) -> Non
     assert sum("请输入异常问题" in prompt for prompt in io.prompts) == 3
 
 
+def test_console_prints_progress_and_sql_before_approval_prompt(tmp_path: Path) -> None:
+    io = ScriptedIO(
+        "OLD 到 NEW，删除 SKU-A",
+        "yes",
+        "reject",
+        "/exit",
+    )
+    console = make_console(tmp_path, io, FakeParser([complete_draft()]), ["SIM-SQL"])
+
+    console.run()
+
+    output = "\n".join(io.output)
+    assert "[NODE] normalize_request" in output
+    assert "[NODE] build_sql_preview" in output
+    assert "参数化 SQL" in output
+    assert "SQL 参数" in output
+    assert "完整展开 SQL" in output
+    assert "[SIMULATION ONLY]" in output
+    assert "DELETE FROM sta_shipments_plan_product" in output
+    assert output.index("[NODE] normalize_request") < output.index("等待审批")
+    assert "最终状态：CANCELLED" in output
+
+
+def test_console_prints_detailed_simulated_results_after_approval(tmp_path: Path) -> None:
+    io = ScriptedIO(
+        "OLD 到 NEW，删除 SKU-A",
+        "yes",
+        "approve",
+        "/exit",
+    )
+    console = make_console(tmp_path, io, FakeParser([complete_draft()]), ["SIM-RESULT"])
+
+    console.run()
+
+    output = "\n".join(io.output)
+    assert "最终状态：COMPLETED" in output
+    assert "模拟事务结果" in output
+    assert "最终商品映射" in output
+    assert "最终箱子状态" in output
+    assert "已发布消息" in output
+    assert '"inbound_plan_id": "SIM-NEW-PLAN-SIM-RESULT"' in output
+    assert '"topic": "sta_upload_packing"' in output
+
+
 def test_console_asks_only_for_missing_fields_before_confirmation(tmp_path: Path) -> None:
     io = ScriptedIO(
         "旧单 OLD 的 SKU-A 有问题",

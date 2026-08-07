@@ -13,6 +13,7 @@ from langgraph_sta_recovery.simulation.config import SimulationSettings
 from langgraph_sta_recovery.simulation.intake import ZhipuIssueParser
 from langgraph_sta_recovery.simulation.models import (
     ConfirmedSimulationInput,
+    GraphProgressEvent,
     SimulationIntakeDraft,
 )
 from langgraph_sta_recovery.simulation.runner import SimulationRunner, SimulationRunResult
@@ -28,6 +29,10 @@ FIELD_PROMPTS = {
 }
 
 
+def _console_output(message: str) -> None:
+    print(message, flush=True)
+
+
 class SimulationConsole:
     """A synchronous REPL with injectable I/O for deterministic testing."""
 
@@ -37,7 +42,7 @@ class SimulationConsole:
         parser: Any,
         runner: SimulationRunner,
         input_fn: Callable[[str], str] = input,
-        output_fn: Callable[[str], None] = print,
+        output_fn: Callable[[str], None] = _console_output,
         thread_id_factory: Callable[[], str] | None = None,
     ) -> None:
         self.parser = parser
@@ -80,7 +85,11 @@ class SimulationConsole:
 
         thread_id = self.thread_id_factory()
         try:
-            result = self.runner.start(case_input=confirmed, thread_id=thread_id)
+            result = self.runner.start(
+                case_input=confirmed,
+                thread_id=thread_id,
+                progress_callback=self._render_progress,
+            )
         except Exception as exc:
             self.output_fn(f"案件启动失败：{exc}")
             return
@@ -120,6 +129,7 @@ class SimulationConsole:
                     thread_id=result.thread_id,
                     action=action,
                     approved_by=self.runner.operator if action == "approve" else None,
+                    progress_callback=self._render_progress,
                 )
             except Exception as exc:
                 self.output_fn(f"案件恢复失败：{exc}")
@@ -200,30 +210,85 @@ class SimulationConsole:
         if result.interrupt_kind == "approval":
             payload = result.interrupt_payload or {}
             plan = payload.get("repair_plan") or {}
+            preview = payload.get("sql_preview") or {}
+            logic_summary = "\n".join(
+                f"  {index}. {item}"
+                for index, item in enumerate(preview.get("logic_summary") or (), start=1)
+            )
+            sql_parameters = json.dumps(
+                preview.get("parameters") or {},
+                ensure_ascii=False,
+                indent=2,
+                default=str,
+            )
             self.output_fn(
                 "\n[SIMULATION] 等待审批\n"
                 f"案件：{result.thread_id}\n"
                 f"方案版本：{payload.get('proposal_version')}\n"
                 f"修复类型：{payload.get('repair_mode')}\n"
                 f"快照：{payload.get('snapshot_hash')}\n"
+                f"\n业务逻辑：\n{logic_summary}\n"
                 f"删除商品：{plan.get('delete_product_ids', [])}\n"
                 f"删除明细：{plan.get('delete_detail_ids', [])}\n"
                 f"删除空箱：{plan.get('delete_empty_box_ids', [])}\n"
                 f"迁移商品：{plan.get('retained_product_ids', [])}\n"
-                f"方案说明：{payload.get('plan_explanation', '')}"
+                f"重置箱子：{plan.get('reset_box_ids', [])}\n"
+                f"方案说明：{payload.get('plan_explanation', '')}\n"
+                f"\n参数化 SQL：\n{preview.get('parameterized_sql', '')}\n"
+                f"\nSQL 参数：\n{sql_parameters}\n"
+                f"\n完整展开 SQL：\n{preview.get('expanded_sql', '')}\n"
+                f"\n安全提示：{'；'.join(preview.get('warnings') or ())}"
             )
             return
         stage = result.workflow_stage.upper()
         self.output_fn(f"\n[SIMULATION] 最终状态：{stage}\n案件：{result.thread_id}")
         if result.workflow_stage in {"completed", "cancelled", "manual"}:
             world = self.runner.store.load(result.thread_id)
+            transaction_results = [
+                execution.model_dump(mode="json")
+                for execution in world.repair_executions.values()
+            ]
+            product_mappings = [
+                {
+                    "id": product.id,
+                    "sku": product.sku,
+                    "inbound_plan_id": product.inbound_plan_id,
+                    "inbound_plan_name": product.inbound_plan_name,
+                    "packing_group_id": product.packing_group_id,
+                }
+                for product in world.products
+            ]
+            box_statuses = [
+                {
+                    "id": box.id,
+                    "fba_shipment_id": box.fba_shipment_id,
+                    "update_weight_flag": box.update_weight_flag,
+                }
+                for box in world.boxes
+            ]
+            published_messages = [
+                message.model_dump(mode="json") for message in world.published_messages
+            ]
             self.output_fn(
                 f"模拟事务：{len(world.repair_executions)} 次\n"
                 f"模拟消息：{len(world.published_messages)} 条\n"
                 f"shipment：{sorted(world.shipment_ids)}\n"
                 f"事件时间线：{len(world.timeline)} 条\n"
-                f"案件数据：{self.runner.store.case_path(result.thread_id)}"
+                f"案件数据：{self.runner.store.case_path(result.thread_id)}\n"
+                f"\n模拟事务结果：\n{_pretty_json(transaction_results)}\n"
+                f"\n最终商品映射：\n{_pretty_json(product_mappings)}\n"
+                f"\n最终箱子状态：\n{_pretty_json(box_statuses)}\n"
+                f"\n已发布消息：\n{_pretty_json(published_messages)}"
             )
+
+    def _render_progress(self, event: GraphProgressEvent) -> None:
+        details = (
+            f" {json.dumps(event.details, ensure_ascii=False, default=str)}"
+            if event.details
+            else ""
+        )
+        prefix = "[INTERRUPT]" if "interrupt_kind" in event.details else "[NODE]"
+        self.output_fn(f"{prefix} {event.node_name:<32} {event.message}{details}")
 
 
 def run_simulation_console(settings: SimulationSettings) -> None:
@@ -270,3 +335,7 @@ def _parse_operation_status(value: str) -> str:
     if normalized in {"unknown", "未知", "不确定"}:
         return WarehouseOperationStatus.UNKNOWN.value
     return value.strip()
+
+
+def _pretty_json(value: Any) -> str:
+    return json.dumps(value, ensure_ascii=False, indent=2, default=str)

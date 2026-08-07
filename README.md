@@ -136,6 +136,25 @@ STA 异常演练系统 [SIMULATION]
 
 这类案件会生成 `full_sta_migration` 方案：删除商品、拣货明细和箱子的列表全部为空，迁移全部商品并重置全部保留箱子。
 
+确认输入后，控制台会按真实 Graph 顺序实时打印每个 Node 的完成事件：
+
+```text
+[NODE] normalize_request                输入已标准化
+[NODE] collect_repair_evidence          本地业务数据已收集
+[NODE] build_removal_plan               确定性修复方案已生成
+[NODE] build_sql_preview                SQL 审批视图已生成
+[INTERRUPT] request_approval             流程暂停：approval
+```
+
+审批区域同时展示业务逻辑、影响 ID、参数化 SQL、SQL 参数和完整展开 SQL。两种 SQL 都由确定性规则根据同一个 `RemovalRepairPlan` 生成，不经过智谱；带有 `[SIMULATION ONLY]` 的 SQL 文本只用于人工核对，永远不会交给数据库执行。
+
+批准模拟方案后，控制台继续实时打印事务、上传、shipment 匹配和配送 Node，并在结束时展示：
+
+- 模拟事务结果；
+- 最终商品 STA 映射；
+- 最终箱子 shipment 与 `update_weight_flag`；
+- 已发布的模拟 Pulsar 消息。
+
 Graph 使用和线上相同的 Node、Edge、State、Command、interrupt 和 checkpoint：
 
 ```text

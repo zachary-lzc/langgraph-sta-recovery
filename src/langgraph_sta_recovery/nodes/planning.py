@@ -169,6 +169,7 @@ def validate_repair_plan(state: StaRecoveryState) -> dict[str, Any]:
     if plan.snapshot_hash != state.get("snapshot_hash"):
         errors.append("Plan hash differs from the collected snapshot")
     if preview is not None:
+        expected_preview = build_sql_preview(plan)
         if preview.proposal_version != plan.proposal_version:
             errors.append("SQL preview proposal version differs from the plan")
         if preview.snapshot_hash != plan.snapshot_hash:
@@ -182,6 +183,8 @@ def validate_repair_plan(state: StaRecoveryState) -> dict[str, Any]:
         }
         if preview.affected_ids.model_dump(mode="python") != expected_ids:
             errors.append("SQL preview affected IDs differ from the plan")
+        if preview.model_dump(mode="json") != expected_preview.model_dump(mode="json"):
+            errors.append("SQL preview content differs from the deterministic plan preview")
     result = ValidationResult(valid=not errors, errors=tuple(errors))
     return {
         "validation_result": result.model_dump(mode="json"),

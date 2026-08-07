@@ -93,6 +93,12 @@ def _build_statements(plan: RemovalRepairPlan) -> tuple[_SqlStatement, ...]:
     statements = [
         _SqlStatement("START TRANSACTION;"),
         _SqlStatement(
+            "SELECT result_json\n"
+            "FROM langgraph_sta_recovery_execution\n"
+            "WHERE idempotency_key = {execution_idempotency_key};",
+            ("execution_idempotency_key",),
+        ),
+        _SqlStatement(
             "SELECT id, inbound_plan_id, wave_picking_no\n"
             "FROM sta_wave\n"
             "WHERE id = {wave_id}\n"

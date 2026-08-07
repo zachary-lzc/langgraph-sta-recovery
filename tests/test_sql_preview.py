@@ -28,12 +28,16 @@ def test_remove_skus_preview_matches_plan() -> None:
     assert preview.affected_ids.retained_product_ids == (102,)
     assert preview.affected_ids.reset_box_ids == (302,)
     assert "START TRANSACTION;" in preview.parameterized_sql
+    assert "SELECT result_json" in preview.parameterized_sql
     assert "DELETE FROM sta_picking_detail" in preview.parameterized_sql
     assert "DELETE FROM sta_shipments_plan_product" in preview.parameterized_sql
     assert "DELETE FROM sta_picking_box" in preview.parameterized_sql
     assert "UPDATE sta_shipments_plan_product" in preview.parameterized_sql
     assert "UPDATE sta_picking_box" in preview.parameterized_sql
     assert "INSERT INTO langgraph_sta_recovery_execution" in preview.parameterized_sql
+    assert preview.parameterized_sql.index("SELECT result_json") < preview.parameterized_sql.index(
+        "FROM sta_wave"
+    )
     assert "COMMIT;" in preview.expanded_sql
     assert preview.parameters["new_inbound_plan_id"] == "new-id"
     assert preview.parameters["delete_product_ids"] == (101,)

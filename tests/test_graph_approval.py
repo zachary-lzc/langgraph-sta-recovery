@@ -2,6 +2,7 @@ from langgraph.types import Command
 
 import langgraph_sta_recovery.nodes.planning as planning_module
 from langgraph_sta_recovery.graph import build_graph
+from langgraph_sta_recovery.nodes.planning import validate_repair_plan
 from langgraph_sta_recovery.schemas import RepairMode, WarehouseOperationStatus
 
 
@@ -31,6 +32,21 @@ def test_approval_contains_sql_preview_matching_plan(fakes, valid_input, config)
     assert preview["affected_ids"]["retained_product_ids"] == plan["retained_product_ids"]
     assert "DELETE FROM sta_shipments_plan_product" in preview["expanded_sql"]
     assert fakes.repair.calls == []
+
+
+def test_plan_validation_rejects_tampered_expanded_sql(fakes, valid_input, config) -> None:
+    graph = build_graph(services=fakes.services)
+    paused = graph.invoke(valid_input, config=config)
+    tampered_preview = {
+        **paused["sql_preview"],
+        "expanded_sql": paused["sql_preview"]["expanded_sql"]
+        + "\nDELETE FROM sta_shipments_plan_product;",
+    }
+
+    validation = validate_repair_plan({**paused, "sql_preview": tampered_preview})
+
+    assert validation["validation_result"]["valid"] is False
+    assert "SQL preview content differs" in validation["error"]
 
 
 def test_completed_full_sta_migration_pauses_with_no_deletions(

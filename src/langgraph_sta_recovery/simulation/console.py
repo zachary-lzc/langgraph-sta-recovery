@@ -172,15 +172,31 @@ class SimulationConsole:
         except SimulationCaseNotFoundError:
             self.output_fn(f"未找到案件：{thread_id}")
             return
+        state = result.state
         self.output_fn(
             json.dumps(
                 {
                     "mode": "SIMULATION",
                     "thread_id": thread_id,
                     "workflow_stage": result.workflow_stage,
+                    "interrupt_kind": result.interrupt_kind,
                     "case_input": world.case_input.model_dump(mode="json"),
-                    "state": result.state,
-                    "world": world.model_dump(mode="json"),
+                    "proposal_version": state.get("proposal_version"),
+                    "repair_mode": state.get("repair_mode"),
+                    "approval_status": state.get("approval_status"),
+                    "error": state.get("error"),
+                    "repair_plan": state.get("repair_plan"),
+                    "sql_preview": state.get("sql_preview"),
+                    "result_summary": {
+                        "repair_execution_count": len(world.repair_executions),
+                        "published_message_count": len(world.published_messages),
+                        "product_count": len(world.products),
+                        "picking_detail_count": len(world.picking_details),
+                        "box_count": len(world.boxes),
+                        "shipment_ids": sorted(world.shipment_ids),
+                        "timeline_event_count": len(world.timeline),
+                        "case_path": str(self.runner.store.case_path(thread_id)),
+                    },
                 },
                 ensure_ascii=False,
                 indent=2,

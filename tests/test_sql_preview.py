@@ -1,3 +1,4 @@
+import pytest
 from conftest import sample_new_sta, sample_snapshot
 
 from langgraph_sta_recovery.nodes.planning import build_removal_plan
@@ -69,6 +70,19 @@ def test_full_migration_preview_never_contains_delete() -> None:
     assert preview.logic_summary[0] == "不删除商品、拣货明细或箱子。"
 
 
+def test_full_migration_preview_rejects_any_delete_ids() -> None:
+    polluted_plan = full_migration_plan().model_copy(
+        update={
+            "delete_product_ids": (101,),
+            "delete_detail_ids": (201,),
+            "delete_empty_box_ids": (301,),
+        }
+    )
+
+    with pytest.raises(ValueError, match="must not contain delete IDs"):
+        build_sql_preview(polluted_plan)
+
+
 def test_preview_never_generates_empty_in_clause() -> None:
     preview = build_sql_preview(full_migration_plan())
 
@@ -90,3 +104,24 @@ def test_preview_escapes_mysql_string_literals() -> None:
 
     assert "O''Reilly\\\\STA" in preview.expanded_sql
     assert preview.parameters["new_inbound_plan_name"] == "O'Reilly\\STA"
+
+
+def test_preview_describes_repository_transaction_guards_and_post_commit_verification() -> None:
+    preview = build_sql_preview(removal_plan())
+    sql = preview.parameterized_sql
+
+    assert any("幂等" in item and "直接返回" in item for item in preview.logic_summary)
+    assert any("快照哈希" in item and "回滚" in item for item in preview.logic_summary)
+    assert any("影响行数" in item for item in preview.logic_summary)
+    assert any("提交后" in item and "验证" in item for item in preview.logic_summary)
+    assert "APPLICATION BRANCH" in sql
+    assert "return the stored result and skip all remaining statements" in sql
+    assert "APPLICATION SNAPSHOT GUARD" in sql
+    assert "ROLLBACK on hash mismatch" in sql
+    assert "APPLICATION ASSERT: ROW_COUNT() = 1" in sql
+    assert "APPLICATION ASSERT: ROW_COUNT() = 0" not in sql
+    assert sql.index("COMMIT;") < sql.index("POST-COMMIT VERIFICATION")
+    assert "SELECT COUNT(*) AS remaining_target_products" in sql
+    assert "SELECT COUNT(*) AS migrated_retained_products" in sql
+    assert "AND inbound_plan_id = :new_inbound_plan_id" in sql
+    assert "SELECT COUNT(*) AS reset_retained_boxes" in sql

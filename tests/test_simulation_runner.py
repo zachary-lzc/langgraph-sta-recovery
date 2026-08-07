@@ -89,6 +89,17 @@ def test_runner_streams_node_progress_before_approval(tmp_path: Path) -> None:
     assert events[-1].details["interrupt_kind"] == "approval"
 
 
+def test_inspect_restores_persisted_approval_interrupt(tmp_path: Path) -> None:
+    runner = make_runner(tmp_path)
+    started = runner.start(case_input=case(), thread_id="SIM-INSPECT-PAUSED")
+
+    inspected = runner.inspect("SIM-INSPECT-PAUSED")
+
+    assert started.interrupt_kind == "approval"
+    assert inspected.interrupt_kind == "approval"
+    assert inspected.interrupt_payload == started.interrupt_payload
+
+
 def test_progress_callback_failure_does_not_stop_graph(tmp_path: Path) -> None:
     runner = make_runner(tmp_path)
 

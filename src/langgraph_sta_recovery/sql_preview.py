@@ -25,6 +25,12 @@ class _SqlStatement:
 def build_sql_preview(plan: RemovalRepairPlan) -> SqlPreview:
     """Render the exact plan as review-only parameterized and expanded SQL."""
 
+    if plan.repair_mode is RepairMode.FULL_STA_MIGRATION and (
+        plan.delete_product_ids
+        or plan.delete_detail_ids
+        or plan.delete_empty_box_ids
+    ):
+        raise ValueError("Full STA migration preview must not contain delete IDs")
     parameters = _build_parameters(plan)
     statements = _build_statements(plan)
     parameterized = [_render_parameterized(item) for item in statements]
@@ -95,7 +101,9 @@ def _build_statements(plan: RemovalRepairPlan) -> tuple[_SqlStatement, ...]:
         _SqlStatement(
             "SELECT result_json\n"
             "FROM langgraph_sta_recovery_execution\n"
-            "WHERE idempotency_key = {execution_idempotency_key};",
+            "WHERE idempotency_key = {execution_idempotency_key};\n"
+            "-- APPLICATION BRANCH: if a row exists, return the stored result and skip "
+            "all remaining statements.",
             ("execution_idempotency_key",),
         ),
         _SqlStatement(
@@ -139,13 +147,21 @@ def _build_statements(plan: RemovalRepairPlan) -> tuple[_SqlStatement, ...]:
                 ("all_box_ids",),
             )
         )
+    statements.append(
+        _SqlStatement(
+            "-- APPLICATION SNAPSHOT GUARD: reload the exact RepairSnapshot and compare it\n"
+            "-- with approved hash {snapshot_hash}; ROLLBACK on hash mismatch.",
+            ("snapshot_hash",),
+        )
+    )
     statements.extend(
         [
             _SqlStatement(
                 "UPDATE sta_wave\n"
                 "SET inbound_plan_id = {new_inbound_plan_id}\n"
                 "WHERE id = {wave_id}\n"
-                "  AND inbound_plan_id = {old_inbound_plan_id};",
+                "  AND inbound_plan_id = {old_inbound_plan_id};\n"
+                "-- APPLICATION ASSERT: ROW_COUNT() = 1; otherwise ROLLBACK.",
                 ("new_inbound_plan_id", "wave_id", "old_inbound_plan_id"),
             ),
             _SqlStatement(
@@ -153,7 +169,9 @@ def _build_statements(plan: RemovalRepairPlan) -> tuple[_SqlStatement, ...]:
                 "SET inbound_plan_name = {new_inbound_plan_name},\n"
                 "    inbound_plan_id = {new_inbound_plan_id},\n"
                 "    packing_group_id = {new_packing_group_id}\n"
-                "WHERE id IN ({retained_product_ids});",
+                "WHERE id IN ({retained_product_ids});\n"
+                f"-- APPLICATION ASSERT: ROW_COUNT() = {len(plan.retained_product_ids)}; "
+                "otherwise ROLLBACK.",
                 (
                     "new_inbound_plan_name",
                     "new_inbound_plan_id",
@@ -167,7 +185,9 @@ def _build_statements(plan: RemovalRepairPlan) -> tuple[_SqlStatement, ...]:
         statements.append(
             _SqlStatement(
                 "DELETE FROM sta_picking_detail\n"
-                "WHERE id IN ({delete_detail_ids});",
+                "WHERE id IN ({delete_detail_ids});\n"
+                f"-- APPLICATION ASSERT: ROW_COUNT() = {len(plan.delete_detail_ids)}; "
+                "otherwise ROLLBACK.",
                 ("delete_detail_ids",),
             )
         )
@@ -175,7 +195,9 @@ def _build_statements(plan: RemovalRepairPlan) -> tuple[_SqlStatement, ...]:
         statements.append(
             _SqlStatement(
                 "DELETE FROM sta_shipments_plan_product\n"
-                "WHERE id IN ({delete_product_ids});",
+                "WHERE id IN ({delete_product_ids});\n"
+                f"-- APPLICATION ASSERT: ROW_COUNT() = {len(plan.delete_product_ids)}; "
+                "otherwise ROLLBACK.",
                 ("delete_product_ids",),
             )
         )
@@ -183,7 +205,9 @@ def _build_statements(plan: RemovalRepairPlan) -> tuple[_SqlStatement, ...]:
         statements.append(
             _SqlStatement(
                 "DELETE FROM sta_picking_box\n"
-                "WHERE id IN ({delete_empty_box_ids});",
+                "WHERE id IN ({delete_empty_box_ids});\n"
+                f"-- APPLICATION ASSERT: ROW_COUNT() = {len(plan.delete_empty_box_ids)}; "
+                "otherwise ROLLBACK.",
                 ("delete_empty_box_ids",),
             )
         )
@@ -192,7 +216,9 @@ def _build_statements(plan: RemovalRepairPlan) -> tuple[_SqlStatement, ...]:
             _SqlStatement(
                 "UPDATE sta_picking_box\n"
                 "SET update_weight_flag = 0\n"
-                "WHERE id IN ({reset_box_ids});",
+                "WHERE id IN ({reset_box_ids});\n"
+                f"-- APPLICATION ASSERT: ROW_COUNT() = {len(plan.reset_box_ids)}; "
+                "otherwise ROLLBACK.",
                 ("reset_box_ids",),
             )
         )
@@ -215,43 +241,76 @@ def _build_statements(plan: RemovalRepairPlan) -> tuple[_SqlStatement, ...]:
             ),
         )
     )
+    statements.append(_SqlStatement("COMMIT;"))
+    statements.append(
+        _SqlStatement(
+            "-- POST-COMMIT VERIFICATION: executed by verify_repair() on a new connection."
+        )
+    )
     statements.extend(
         [
             _SqlStatement(
-                "SELECT id, inbound_plan_id\n"
+                "SELECT inbound_plan_id\n"
                 "FROM sta_wave\n"
                 "WHERE id = {wave_id};",
                 ("wave_id",),
             ),
-            _SqlStatement(
-                "SELECT id, sku, inbound_plan_id, inbound_plan_name, packing_group_id\n"
-                "FROM sta_shipments_plan_product\n"
-                "WHERE id IN ({all_product_ids})\n"
-                "ORDER BY id;",
-                ("all_product_ids",),
-            ),
         ]
     )
+    if plan.delete_product_ids:
+        statements.append(
+            _SqlStatement(
+                "SELECT COUNT(*) AS remaining_target_products\n"
+                "FROM sta_shipments_plan_product\n"
+                "WHERE id IN ({delete_product_ids});",
+                ("delete_product_ids",),
+            )
+        )
     if plan.delete_detail_ids:
         statements.append(
             _SqlStatement(
-                "SELECT id\n"
+                "SELECT COUNT(*) AS remaining_target_details\n"
                 "FROM sta_picking_detail\n"
                 "WHERE id IN ({delete_detail_ids});",
                 ("delete_detail_ids",),
             )
         )
-    if all_box_ids:
+    if plan.delete_empty_box_ids:
         statements.append(
             _SqlStatement(
-                "SELECT id, update_weight_flag\n"
+                "SELECT COUNT(*) AS remaining_empty_boxes\n"
                 "FROM sta_picking_box\n"
-                "WHERE id IN ({all_box_ids})\n"
-                "ORDER BY id;",
-                ("all_box_ids",),
+                "WHERE id IN ({delete_empty_box_ids});",
+                ("delete_empty_box_ids",),
             )
         )
-    statements.append(_SqlStatement("COMMIT;"))
+    if plan.retained_product_ids:
+        statements.append(
+            _SqlStatement(
+                "SELECT COUNT(*) AS migrated_retained_products\n"
+                "FROM sta_shipments_plan_product\n"
+                "WHERE id IN ({retained_product_ids})\n"
+                "  AND inbound_plan_id = {new_inbound_plan_id}\n"
+                "  AND inbound_plan_name = {new_inbound_plan_name}\n"
+                "  AND packing_group_id = {new_packing_group_id};",
+                (
+                    "retained_product_ids",
+                    "new_inbound_plan_id",
+                    "new_inbound_plan_name",
+                    "new_packing_group_id",
+                ),
+            )
+        )
+    if plan.reset_box_ids:
+        statements.append(
+            _SqlStatement(
+                "SELECT COUNT(*) AS reset_retained_boxes\n"
+                "FROM sta_picking_box\n"
+                "WHERE id IN ({reset_box_ids})\n"
+                "  AND update_weight_flag = 0;",
+                ("reset_box_ids",),
+            )
+        )
     return tuple(statements)
 
 
@@ -285,11 +344,18 @@ def mysql_literal(value: Any) -> str:
 
 
 def _logic_summary(plan: RemovalRepairPlan) -> tuple[str, ...]:
+    guards = (
+        "先查询幂等执行记录；命中时直接返回已存结果，不再执行写入。",
+        "事务内锁定计划记录并重新计算快照哈希；不一致时立即回滚。",
+        "每类写操作都校验实际影响行数；与计划不符时立即回滚。",
+        "事务提交后使用新的只读连接验证迁移、删除和箱子基线。",
+    )
     if plan.repair_mode is RepairMode.FULL_STA_MIGRATION:
         return (
             "不删除商品、拣货明细或箱子。",
             f"将全部 {len(plan.retained_product_ids)} 条商品迁移到新 STA。",
             f"重置全部 {len(plan.reset_box_ids)} 个箱子的上传状态。",
+            *guards,
         )
     return (
         f"删除 {len(plan.delete_detail_ids)} 条目标拣货明细。",
@@ -297,4 +363,5 @@ def _logic_summary(plan: RemovalRepairPlan) -> tuple[str, ...]:
         f"删除 {len(plan.delete_empty_box_ids)} 个空箱。",
         f"迁移 {len(plan.retained_product_ids)} 条保留商品到新 STA。",
         f"重置 {len(plan.reset_box_ids)} 个保留箱子的上传状态。",
+        *guards,
     )

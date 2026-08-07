@@ -276,3 +276,21 @@ def test_console_processes_two_independent_cases_in_one_process(tmp_path: Path) 
 
     assert [world.thread_id for world in console.runner.store.list_cases()] == ["SIM-1", "SIM-2"]
     assert parser.issues == ["case one", "case two"]
+
+
+def test_inspect_command_prints_safe_summary_instead_of_complete_state(tmp_path: Path) -> None:
+    io = ScriptedIO("/inspect SIM-SAFE-INSPECT", "/exit")
+    console = make_console(tmp_path, io, FakeParser([]), ["UNUSED"])
+    console.runner.start(
+        case_input=complete_draft().to_confirmed(),
+        thread_id="SIM-SAFE-INSPECT",
+    )
+
+    console.run()
+
+    output = "\n".join(io.output)
+    assert '"interrupt_kind": "approval"' in output
+    assert '"repair_plan"' in output
+    assert '"sql_preview"' in output
+    assert '"state"' not in output
+    assert '"world"' not in output

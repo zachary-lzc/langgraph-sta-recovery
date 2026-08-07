@@ -1,3 +1,5 @@
+import json
+
 import pytest
 from sqlalchemy import create_engine, text
 from sqlalchemy.pool import StaticPool
@@ -9,6 +11,7 @@ from langgraph_sta_recovery.adapters.mysql import (
 )
 from langgraph_sta_recovery.schemas import NewStaContext, RemovalRepairPlan, RepairStatus
 from langgraph_sta_recovery.snapshot import calculate_snapshot_hash
+from langgraph_sta_recovery.sql_preview import build_sql_preview
 
 
 @pytest.fixture
@@ -194,6 +197,25 @@ def test_execute_remove_skus_is_atomic_and_idempotent(
     assert scalar(engine, "SELECT COUNT(*) FROM sta_picking_box") == 1
     assert scalar(engine, "SELECT update_weight_flag FROM sta_picking_box WHERE id = 301") == 0
     assert scalar(engine, "SELECT COUNT(*) FROM langgraph_sta_recovery_execution") == 1
+
+
+def test_sql_preview_contract_matches_repository_result(
+    repository,
+    approved_plan,
+) -> None:
+    preview = build_sql_preview(approved_plan)
+    predicted_result = json.loads(preview.parameters["execution_result_json"])
+
+    actual = repository.execute_remove_skus(
+        tenant_id="test",
+        plan=approved_plan,
+        approved_snapshot_hash=approved_plan.snapshot_hash,
+        idempotency_key=preview.parameters["execution_idempotency_key"],
+    )
+
+    assert actual.model_dump(mode="json") == predicted_result
+    assert repository.verify_repair(tenant_id="test", plan=approved_plan) == ()
+    assert "POST-COMMIT VERIFICATION" in preview.parameterized_sql
 
 
 def test_database_write_guard_prevents_any_mutation(engine, approved_plan) -> None:

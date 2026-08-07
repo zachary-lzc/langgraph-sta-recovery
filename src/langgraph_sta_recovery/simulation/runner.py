@@ -197,7 +197,7 @@ class SimulationRunner:
 
     def inspect(self, thread_id: str) -> SimulationRunResult:
         snapshot = self._graph(thread_id).get_state(self._config(thread_id))
-        return self._summarize(thread_id, dict(snapshot.values))
+        return self._summarize(thread_id, _state_snapshot_result(snapshot))
 
     def _auto_drive(
         self,
@@ -251,7 +251,7 @@ class SimulationRunner:
                     progress_callback,
                     _node_progress_event(node_name, update),
                 )
-        result = dict(graph.get_state(config).values)
+        result = _state_snapshot_result(graph.get_state(config))
         if interrupts:
             result["__interrupt__"] = interrupts
         return result
@@ -294,6 +294,18 @@ def _interrupt_details(result: dict[str, Any]) -> tuple[str | None, dict[str, An
     if not isinstance(payload, dict):
         return None, None
     return str(payload.get("kind") or "") or None, payload
+
+
+def _state_snapshot_result(snapshot: Any) -> dict[str, Any]:
+    result = dict(snapshot.values)
+    interrupts = tuple(
+        interrupt
+        for task in snapshot.tasks
+        for interrupt in getattr(task, "interrupts", ())
+    )
+    if interrupts:
+        result["__interrupt__"] = interrupts
+    return result
 
 
 _NODE_MESSAGES = {

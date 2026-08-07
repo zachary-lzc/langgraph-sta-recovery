@@ -68,6 +68,44 @@ def test_runner_pauses_for_real_approval_then_completes(tmp_path: Path) -> None:
     assert after.boxes[0].update_weight_flag == 1
 
 
+def test_runner_streams_node_progress_before_approval(tmp_path: Path) -> None:
+    events = []
+    runner = make_runner(tmp_path)
+
+    result = runner.start(
+        case_input=case(),
+        thread_id="SIM-STREAM",
+        progress_callback=events.append,
+    )
+
+    assert result.interrupt_kind == "approval"
+    assert [event.node_name for event in events[:3]] == [
+        "normalize_request",
+        "validate_request",
+        "resolve_sta_context",
+    ]
+    assert "build_sql_preview" in [event.node_name for event in events]
+    assert events[-1].node_name == "request_approval"
+    assert events[-1].details["interrupt_kind"] == "approval"
+
+
+def test_progress_callback_failure_does_not_stop_graph(tmp_path: Path) -> None:
+    runner = make_runner(tmp_path)
+
+    def fail_callback(event) -> None:
+        raise RuntimeError(f"cannot render {event.node_name}")
+
+    result = runner.start(
+        case_input=case(),
+        thread_id="SIM-STREAM-ERROR",
+        progress_callback=fail_callback,
+    )
+
+    assert result.interrupt_kind == "approval"
+    assert runner.progress_errors
+    assert runner.progress_errors[0].startswith("normalize_request: cannot render")
+
+
 def test_full_sta_migration_completes_without_deleting_warehouse_data(tmp_path: Path) -> None:
     runner = make_runner(tmp_path)
     case_input = ConfirmedSimulationInput(

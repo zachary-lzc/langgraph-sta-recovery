@@ -153,6 +153,15 @@ class SimulationEvent(BaseModel):
     occurred_at: datetime = Field(default_factory=lambda: datetime.now(UTC))
 
 
+class GraphProgressEvent(BaseModel):
+    """Safe, compact progress emitted after a graph node or interrupt."""
+
+    node_name: str
+    stage: str
+    message: str
+    details: dict[str, Any] = Field(default_factory=dict)
+
+
 class SimulationWorld(BaseModel):
     """Mutable synthetic business world backing all simulation ports."""
 

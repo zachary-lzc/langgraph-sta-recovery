@@ -1,5 +1,6 @@
 """Run the production graph against a persisted synthetic business world."""
 
+from collections.abc import Callable
 from dataclasses import dataclass
 from typing import Any
 
@@ -12,6 +13,7 @@ from langgraph_sta_recovery.simulation.adapters import build_simulation_services
 from langgraph_sta_recovery.simulation.factory import build_simulation_world
 from langgraph_sta_recovery.simulation.models import (
     ConfirmedSimulationInput,
+    GraphProgressEvent,
     SimulationEvent,
 )
 from langgraph_sta_recovery.simulation.store import SimulationCaseStore
@@ -139,19 +141,22 @@ class SimulationRunner:
         self.max_auto_steps = max_auto_steps
         self.max_recovery_attempts = max_recovery_attempts
         self.advancer = SimulationWorldAdvancer(store)
+        self.progress_errors: list[str] = []
 
     def start(
         self,
         *,
         case_input: ConfirmedSimulationInput,
         thread_id: str,
+        progress_callback: Callable[[GraphProgressEvent], None] | None = None,
     ) -> SimulationRunResult:
         if self.store.case_path(thread_id).exists():
             raise ValueError(f"Simulation case already exists: {thread_id}")
         world = build_simulation_world(thread_id=thread_id, case_input=case_input)
         self.store.save(world)
         graph = self._graph(thread_id)
-        result = graph.invoke(
+        result = self._invoke_streaming(
+            graph,
             {
                 "exception_id": thread_id,
                 "tenant_id": "simulation",
@@ -166,6 +171,7 @@ class SimulationRunner:
                 "audit_events": [],
             },
             config=self._config(thread_id),
+            progress_callback=progress_callback,
         )
         return self._summarize(thread_id, result)
 
@@ -176,29 +182,40 @@ class SimulationRunner:
         action: str,
         approved_by: str | None = None,
         comment: str = "",
+        progress_callback: Callable[[GraphProgressEvent], None] | None = None,
     ) -> SimulationRunResult:
         payload: dict[str, Any] = {"action": action, "comment": comment}
         if approved_by:
             payload["approved_by"] = approved_by
-        result = self._graph(thread_id).invoke(
+        result = self._invoke_streaming(
+            self._graph(thread_id),
             Command(resume=payload),
             config=self._config(thread_id),
+            progress_callback=progress_callback,
         )
-        return self._auto_drive(thread_id, result)
+        return self._auto_drive(thread_id, result, progress_callback=progress_callback)
 
     def inspect(self, thread_id: str) -> SimulationRunResult:
         snapshot = self._graph(thread_id).get_state(self._config(thread_id))
         return self._summarize(thread_id, dict(snapshot.values))
 
-    def _auto_drive(self, thread_id: str, result: dict[str, Any]) -> SimulationRunResult:
+    def _auto_drive(
+        self,
+        thread_id: str,
+        result: dict[str, Any],
+        *,
+        progress_callback: Callable[[GraphProgressEvent], None] | None,
+    ) -> SimulationRunResult:
         for _ in range(self.max_auto_steps):
             kind, _payload = _interrupt_details(result)
             if kind not in {"upload_wait", "delivery_wait"}:
                 return self._summarize(thread_id, result)
             self.advancer.advance(thread_id, kind)
-            result = self._graph(thread_id).invoke(
+            result = self._invoke_streaming(
+                self._graph(thread_id),
                 Command(resume={"action": "check"}),
                 config=self._config(thread_id),
+                progress_callback=progress_callback,
             )
         raise SimulationLoopLimitError(
             f"Simulation {thread_id} exceeded {self.max_auto_steps} automatic wakeups"
@@ -211,6 +228,45 @@ class SimulationRunner:
             checkpointer=self.checkpointer,
             max_recovery_attempts=self.max_recovery_attempts,
         )
+
+    def _invoke_streaming(
+        self,
+        graph,
+        graph_input: Any,
+        *,
+        config: dict[str, dict[str, str]],
+        progress_callback: Callable[[GraphProgressEvent], None] | None,
+    ) -> dict[str, Any]:
+        interrupts: Any = None
+        for chunk in graph.stream(graph_input, config=config, stream_mode="updates"):
+            for node_name, update in chunk.items():
+                if node_name == "__interrupt__":
+                    interrupts = update
+                    self._publish_progress(
+                        progress_callback,
+                        _interrupt_progress_event(update),
+                    )
+                    continue
+                self._publish_progress(
+                    progress_callback,
+                    _node_progress_event(node_name, update),
+                )
+        result = dict(graph.get_state(config).values)
+        if interrupts:
+            result["__interrupt__"] = interrupts
+        return result
+
+    def _publish_progress(
+        self,
+        callback: Callable[[GraphProgressEvent], None] | None,
+        event: GraphProgressEvent,
+    ) -> None:
+        if callback is None:
+            return
+        try:
+            callback(event)
+        except Exception as exc:
+            self.progress_errors.append(f"{event.node_name}: {exc}")
 
     @staticmethod
     def _config(thread_id: str) -> dict[str, dict[str, str]]:
@@ -238,3 +294,81 @@ def _interrupt_details(result: dict[str, Any]) -> tuple[str | None, dict[str, An
     if not isinstance(payload, dict):
         return None, None
     return str(payload.get("kind") or "") or None, payload
+
+
+_NODE_MESSAGES = {
+    "normalize_request": "输入已标准化",
+    "validate_request": "输入校验完成",
+    "resolve_sta_context": "已解析旧 STA 与新 STA",
+    "collect_repair_evidence": "本地业务数据已收集",
+    "check_business_eligibility": "业务资格校验完成",
+    "build_removal_plan": "确定性修复方案已生成",
+    "build_sql_preview": "SQL 审批视图已生成",
+    "explain_repair_plan": "方案说明已生成",
+    "validate_repair_plan": "方案与 SQL 一致性校验完成",
+    "refresh_and_compare_snapshot": "审批后快照复验完成",
+    "execute_repair_transaction": "模拟修复事务已完成",
+    "verify_repair_result": "修复结果校验完成",
+    "trigger_upload_recovery": "已触发装箱上传恢复",
+    "wait_for_upload": "等待装箱上传结果",
+    "check_upload_progress": "装箱上传状态已检查",
+    "check_new_fba_matching": "新 shipment 匹配已检查",
+    "evaluate_upload_recovery": "装箱上传恢复结果已评估",
+    "trigger_delivery_recovery": "已触发配送服务恢复",
+    "wait_for_delivery": "等待配送服务结果",
+    "check_delivery_progress": "配送服务状态已检查",
+    "evaluate_delivery_recovery": "配送恢复结果已评估",
+    "complete_recovery": "异常恢复已完成",
+    "cancel_recovery": "异常恢复已取消",
+}
+
+
+def _node_progress_event(node_name: str, update: Any) -> GraphProgressEvent:
+    payload = update if isinstance(update, dict) else {}
+    details: dict[str, Any] = {}
+    if payload.get("proposal_version") is not None:
+        details["proposal_version"] = payload["proposal_version"]
+    plan = payload.get("repair_plan")
+    if isinstance(plan, dict):
+        details.update(
+            {
+                "delete_products": len(plan.get("delete_product_ids") or ()),
+                "retained_products": len(plan.get("retained_product_ids") or ()),
+                "reset_boxes": len(plan.get("reset_box_ids") or ()),
+            }
+        )
+    preview = payload.get("sql_preview")
+    if isinstance(preview, dict):
+        details["statement_count"] = preview.get("statement_count")
+    validation = payload.get("validation_result")
+    if isinstance(validation, dict):
+        details["valid"] = validation.get("valid")
+    if payload.get("error"):
+        details["error"] = str(payload["error"])
+    return GraphProgressEvent(
+        node_name=node_name,
+        stage=str(payload.get("workflow_stage") or ""),
+        message=_NODE_MESSAGES.get(node_name, "Node 执行完成"),
+        details=details,
+    )
+
+
+def _interrupt_progress_event(interrupts: Any) -> GraphProgressEvent:
+    payload: dict[str, Any] = {}
+    if interrupts:
+        value = getattr(interrupts[0], "value", None)
+        if isinstance(value, dict):
+            payload = value
+    kind = str(payload.get("kind") or "unknown")
+    node_name = {
+        "approval": "request_approval",
+        "manual_intervention": "request_manual_intervention",
+        "upload_wait": "wait_for_upload",
+        "delivery_wait": "wait_for_delivery",
+    }.get(kind, "interrupt")
+    return GraphProgressEvent(
+        node_name=node_name,
+        stage=str(payload.get("stage") or ""),
+        message=f"流程暂停：{kind}",
+        details={"interrupt_kind": kind},
+    )

@@ -33,9 +33,12 @@ def test_remove_skus_preview_matches_plan() -> None:
     assert "DELETE FROM sta_picking_box" in preview.parameterized_sql
     assert "UPDATE sta_shipments_plan_product" in preview.parameterized_sql
     assert "UPDATE sta_picking_box" in preview.parameterized_sql
+    assert "INSERT INTO langgraph_sta_recovery_execution" in preview.parameterized_sql
     assert "COMMIT;" in preview.expanded_sql
     assert preview.parameters["new_inbound_plan_id"] == "new-id"
     assert preview.parameters["delete_product_ids"] == (101,)
+    assert preview.parameters["execution_idempotency_key"] == "EX-SQL-1:3:repair"
+    assert '"migrated_product_count": 1' in preview.parameters["execution_result_json"]
     assert preview.warnings == (
         "[SIMULATION ONLY] SQL preview was generated for approval and was not executed.",
     )

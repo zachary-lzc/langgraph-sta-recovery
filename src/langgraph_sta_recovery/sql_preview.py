@@ -1,5 +1,6 @@
 """Deterministic, non-executable SQL approval previews."""
 
+import json
 from dataclasses import dataclass
 from typing import Any
 
@@ -52,7 +53,24 @@ def build_sql_preview(plan: RemovalRepairPlan) -> SqlPreview:
 
 
 def _build_parameters(plan: RemovalRepairPlan) -> dict[str, Any]:
+    execution_idempotency_key = f"{plan.exception_id}:{plan.proposal_version}:repair"
+    execution_result = {
+        "idempotency_key": execution_idempotency_key,
+        "status": "applied",
+        "deleted_product_count": len(plan.delete_product_ids),
+        "deleted_detail_count": len(plan.delete_detail_ids),
+        "deleted_box_count": len(plan.delete_empty_box_ids),
+        "migrated_product_count": len(plan.retained_product_ids),
+        "reset_box_count": len(plan.reset_box_ids),
+        "message": "STA removal repair transaction committed",
+    }
     return {
+        "exception_id": plan.exception_id,
+        "proposal_version": plan.proposal_version,
+        "snapshot_hash": plan.snapshot_hash,
+        "execution_idempotency_key": execution_idempotency_key,
+        "execution_status": "applied",
+        "execution_result_json": json.dumps(execution_result, ensure_ascii=False),
         "wave_id": plan.old_sta.wave_id,
         "wave_picking_no": plan.old_sta.wave_picking_no,
         "old_inbound_plan_id": plan.old_sta.inbound_plan_id,
@@ -172,6 +190,25 @@ def _build_statements(plan: RemovalRepairPlan) -> tuple[_SqlStatement, ...]:
                 ("reset_box_ids",),
             )
         )
+    statements.append(
+        _SqlStatement(
+            "INSERT INTO langgraph_sta_recovery_execution (\n"
+            "    idempotency_key, exception_id, proposal_version,\n"
+            "    snapshot_hash, status, result_json\n"
+            ") VALUES (\n"
+            "    {execution_idempotency_key}, {exception_id}, {proposal_version},\n"
+            "    {snapshot_hash}, {execution_status}, {execution_result_json}\n"
+            ");",
+            (
+                "execution_idempotency_key",
+                "exception_id",
+                "proposal_version",
+                "snapshot_hash",
+                "execution_status",
+                "execution_result_json",
+            ),
+        )
+    )
     statements.extend(
         [
             _SqlStatement(

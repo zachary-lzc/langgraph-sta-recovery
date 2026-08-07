@@ -1,6 +1,7 @@
 from pathlib import Path
 from types import SimpleNamespace
 
+from langgraph_sta_recovery.schemas import WarehouseOperationStatus
 from langgraph_sta_recovery.simulation.config import SimulationSettings
 from langgraph_sta_recovery.simulation.console import run_simulation_console
 from langgraph_sta_recovery.simulation.models import ConfirmedSimulationInput
@@ -50,6 +51,7 @@ def test_simulation_runtime_never_constructs_production_adapters(
                 new_sta_name="NEW",
                 target_skus=("SKU-A",),
                 reason="safety exercise",
+                warehouse_operation_status=WarehouseOperationStatus.COMPLETED,
             ),
             thread_id="SIM-SAFETY",
         )

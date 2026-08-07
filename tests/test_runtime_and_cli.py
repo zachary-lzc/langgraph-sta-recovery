@@ -68,6 +68,13 @@ def test_demo_help_registers_long_running_console_without_dotenv() -> None:
     assert "console" in result.stdout
 
 
+def test_resume_cli_accepts_corrected_warehouse_operation_status_without_dotenv() -> None:
+    result = CliRunner().invoke(app, ["resume", "--help"])
+
+    assert result.exit_code == 0
+    assert "Corrected warehouse" in result.stdout
+
+
 def test_cli_inspect_reads_simulated_checkpoint_without_dotenv(
     tmp_path: Path,
     fakes,

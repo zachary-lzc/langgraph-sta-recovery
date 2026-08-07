@@ -159,6 +159,8 @@ class SimulationRunner:
                 "old_sta_name": case_input.old_sta_name,
                 "new_sta_name": case_input.new_sta_name,
                 "target_skus": list(case_input.target_skus),
+                "repair_mode": case_input.repair_mode.value,
+                "warehouse_operation_status": case_input.warehouse_operation_status.value,
                 "reason": case_input.reason,
                 "messages": [],
                 "audit_events": [],

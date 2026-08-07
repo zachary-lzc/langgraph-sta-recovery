@@ -4,7 +4,11 @@ from typing import Literal
 
 from langgraph.types import Command, interrupt
 
-from langgraph_sta_recovery.schemas import ApprovalStatus, WorkflowStage
+from langgraph_sta_recovery.schemas import (
+    ApprovalStatus,
+    WarehouseOperationStatus,
+    WorkflowStage,
+)
 from langgraph_sta_recovery.state import StaRecoveryState
 
 
@@ -19,6 +23,8 @@ def request_approval(
             "snapshot_hash": state["snapshot_hash"],
             "old_sta": state["old_sta"],
             "new_sta": state["new_sta"],
+            "repair_mode": state["repair_mode"],
+            "warehouse_operation_status": state["warehouse_operation_status"],
             "target_skus": state["target_skus"],
             "repair_plan": state["repair_plan"],
             "plan_explanation": state["plan_explanation"],
@@ -77,7 +83,7 @@ def request_approval(
 
 def request_manual_intervention(
     state: StaRecoveryState,
-) -> Command[Literal["collect_repair_evidence", "cancel_recovery"]]:
+) -> Command[Literal["validate_request", "collect_repair_evidence", "cancel_recovery"]]:
     decision = interrupt(
         {
             "kind": "manual_intervention",
@@ -85,19 +91,27 @@ def request_manual_intervention(
             "stage": state.get("workflow_stage"),
             "question": state.get("pending_question") or state.get("error"),
             "error": state.get("error"),
-            "instructions": "Choose retry_after_correction or terminate.",
+            "instructions": (
+                "Choose retry_after_correction or terminate. When confirming warehouse "
+                "status, include warehouse_operation_status."
+            ),
         }
     )
     action = decision.get("action")
     if action == "retry_after_correction":
+        update = {
+            "workflow_stage": WorkflowStage.INVESTIGATION.value,
+            "pending_question": None,
+            "error": None,
+            "audit_events": [{"event": "manual_retry_requested", "details": {}}],
+        }
+        confirmed_status = decision.get("warehouse_operation_status")
+        if confirmed_status is not None:
+            status = WarehouseOperationStatus(str(confirmed_status))
+            update["warehouse_operation_status"] = status.value
         return Command(
-            update={
-                "workflow_stage": WorkflowStage.INVESTIGATION.value,
-                "pending_question": None,
-                "error": None,
-                "audit_events": [{"event": "manual_retry_requested", "details": {}}],
-            },
-            goto="collect_repair_evidence",
+            update=update,
+            goto="collect_repair_evidence" if state.get("new_sta") else "validate_request",
         )
     if action == "terminate":
         return Command(

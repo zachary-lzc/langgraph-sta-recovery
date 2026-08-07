@@ -113,6 +113,7 @@ def sample_new_sta() -> NewStaContext:
 class FakeQueryPort:
     snapshot: RepairSnapshot = field(default_factory=sample_snapshot)
     next_snapshot: RepairSnapshot | None = None
+    old_sta_calls: int = 0
     snapshot_calls: int = 0
     upload_progress: UploadProgress = field(
         default_factory=lambda: UploadProgress(status=ProgressStatus.PENDING, task_id="new-task")
@@ -136,6 +137,7 @@ class FakeQueryPort:
     )
 
     def load_old_sta_context(self, *, tenant_id: str, old_sta_name: str):
+        self.old_sta_calls += 1
         return self.snapshot.old_sta
 
     def load_repair_snapshot(self, **kwargs):
@@ -165,8 +167,10 @@ class FakeLingxingPort:
             inbound_plan_id="new-id",
         )
     )
+    find_calls: int = 0
 
     def find_new_sta_by_exact_name(self, **kwargs):
+        self.find_calls += 1
         return self.new_sta
 
     def list_shipment_ids(self, **kwargs):
@@ -279,6 +283,8 @@ def valid_input() -> dict[str, object]:
         "old_sta_name": "OLD-STA",
         "new_sta_name": "NEW-STA",
         "target_skus": ["SKU-A"],
+        "repair_mode": "remove_skus",
+        "warehouse_operation_status": "completed",
         "reason": "Remove invalid product before retry",
     }
 

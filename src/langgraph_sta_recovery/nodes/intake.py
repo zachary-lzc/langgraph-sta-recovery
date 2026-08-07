@@ -6,7 +6,13 @@ from langgraph.types import Command
 
 from langgraph_sta_recovery.adapters.lingxing import LingxingGatewayError
 from langgraph_sta_recovery.adapters.mysql import RepositoryError
-from langgraph_sta_recovery.schemas import NewStaContext, RepairSnapshot, WorkflowStage
+from langgraph_sta_recovery.schemas import (
+    NewStaContext,
+    RepairMode,
+    RepairSnapshot,
+    WarehouseOperationStatus,
+    WorkflowStage,
+)
 from langgraph_sta_recovery.services import RecoveryServices
 from langgraph_sta_recovery.snapshot import calculate_snapshot_hash
 from langgraph_sta_recovery.state import StaRecoveryState
@@ -26,6 +32,10 @@ def normalize_request(state: StaRecoveryState) -> dict[str, Any]:
         "old_sta_name": str(state.get("old_sta_name", "")).strip(),
         "new_sta_name": str(state.get("new_sta_name", "")).strip(),
         "target_skus": unique_skus,
+        "repair_mode": str(state.get("repair_mode", "")).strip(),
+        "warehouse_operation_status": str(
+            state.get("warehouse_operation_status", "")
+        ).strip(),
         "reason": str(state.get("reason", "")).strip(),
         "proposal_version": state.get("proposal_version", 0),
         "workflow_stage": WorkflowStage.INTAKE.value,
@@ -40,10 +50,28 @@ def validate_request(state: StaRecoveryState) -> dict[str, Any]:
         "submitted_by",
         "old_sta_name",
         "new_sta_name",
+        "repair_mode",
+        "warehouse_operation_status",
         "reason",
     )
     missing = [field for field in required if not state.get(field)]
-    if not state.get("target_skus"):
+    mode: RepairMode | None = None
+    operation_status: WarehouseOperationStatus | None = None
+    try:
+        if state.get("repair_mode"):
+            mode = RepairMode(state["repair_mode"])
+    except ValueError:
+        pass
+    try:
+        if state.get("warehouse_operation_status"):
+            operation_status = WarehouseOperationStatus(state["warehouse_operation_status"])
+    except ValueError:
+        pass
+    if state.get("repair_mode") and mode is None:
+        missing.append("valid_repair_mode")
+    if state.get("warehouse_operation_status") and operation_status is None:
+        missing.append("valid_warehouse_operation_status")
+    if mode is RepairMode.REMOVE_SKUS and not state.get("target_skus"):
         missing.append("target_skus")
     valid = not missing and state.get("old_sta_name") != state.get("new_sta_name")
     error = None
@@ -51,6 +79,12 @@ def validate_request(state: StaRecoveryState) -> dict[str, Any]:
         error = f"Missing required fields: {', '.join(missing)}"
     elif state.get("old_sta_name") == state.get("new_sta_name"):
         error = "Old and new STA names must differ"
+    elif operation_status is WarehouseOperationStatus.UNKNOWN:
+        valid = False
+        error = "Warehouse operation status must be confirmed before recovery"
+    elif mode is RepairMode.FULL_STA_MIGRATION and state.get("target_skus"):
+        valid = False
+        error = "Full STA migration must not include target SKUs"
     return {
         "request_valid": valid,
         "error": error,
@@ -59,7 +93,11 @@ def validate_request(state: StaRecoveryState) -> dict[str, Any]:
 
 
 def route_request(state: StaRecoveryState) -> str:
-    return "resolve_sta_context" if state.get("request_valid") else "request_manual_intervention"
+    if not state.get("request_valid"):
+        return "request_manual_intervention"
+    if state.get("warehouse_operation_status") == WarehouseOperationStatus.NOT_STARTED.value:
+        return "cancel_recovery"
+    return "resolve_sta_context"
 
 
 def resolve_sta_context(
@@ -150,17 +188,34 @@ def check_business_eligibility(state: StaRecoveryState) -> dict[str, Any]:
     new_sta = NewStaContext.model_validate(state["new_sta"])
     requested = set(state["target_skus"])
     found = {product.sku for product in snapshot.target_products}
+    repair_mode = RepairMode(state["repair_mode"])
+    operation_status = WarehouseOperationStatus(state["warehouse_operation_status"])
     errors: list[str] = []
+    disposition = "manual"
+    if operation_status is WarehouseOperationStatus.NOT_STARTED:
+        errors.append("Warehouse work has not started; use the standard delete-and-rebuild flow")
+        disposition = "cancel"
+    elif operation_status is not WarehouseOperationStatus.COMPLETED:
+        errors.append("Warehouse operation status must be confirmed before recovery")
     if snapshot.old_sta.sta_rule_compliant != 1:
         errors.append("Only preferential STA waves are supported")
-    if found != requested:
-        errors.append("Every requested SKU must resolve to a target product row")
+    if repair_mode is RepairMode.REMOVE_SKUS:
+        if found != requested:
+            errors.append("Every requested SKU must resolve to a target product row")
+        if not snapshot.products or len(snapshot.target_products) == len(snapshot.products):
+            errors.append("At least one product must remain in the new STA")
+    else:
+        if requested or snapshot.target_products or snapshot.target_details:
+            errors.append("Full STA migration must not contain target SKU rows")
+        if not snapshot.products:
+            errors.append("Full STA migration requires at least one product")
     if snapshot.old_sta.sid != new_sta.sid:
         errors.append("Old and new STA must belong to the same store sid")
-    if not snapshot.products or len(snapshot.target_products) == len(snapshot.products):
-        errors.append("At least one product must remain in the new STA")
+    if not errors:
+        disposition = "eligible"
     return {
         "eligibility_valid": not errors,
+        "eligibility_disposition": disposition,
         "validation_result": {"valid": not errors, "errors": errors},
         "error": "; ".join(errors) if errors else None,
         "audit_events": _audit("business_eligibility_checked", errors=errors),
@@ -168,4 +223,9 @@ def check_business_eligibility(state: StaRecoveryState) -> dict[str, Any]:
 
 
 def route_eligibility(state: StaRecoveryState) -> str:
-    return "build_removal_plan" if state.get("eligibility_valid") else "request_manual_intervention"
+    disposition = state.get("eligibility_disposition")
+    if disposition == "eligible":
+        return "build_removal_plan"
+    if disposition == "cancel":
+        return "cancel_recovery"
+    return "request_manual_intervention"

@@ -1,6 +1,7 @@
 from langgraph.types import Command
 
 from langgraph_sta_recovery.graph import build_graph
+from langgraph_sta_recovery.schemas import RepairMode, WarehouseOperationStatus
 
 
 def test_graph_pauses_before_database_write(fakes, valid_input, config) -> None:
@@ -10,8 +11,111 @@ def test_graph_pauses_before_database_write(fakes, valid_input, config) -> None:
 
     assert paused["__interrupt__"][0].value["kind"] == "approval"
     assert paused["repair_plan"]["delete_product_ids"] == [101]
+    assert "removal_plan_built" in [event["event"] for event in paused["audit_events"]]
     assert fakes.repair.calls == []
     assert fakes.publisher.upload_messages == []
+
+
+def test_completed_full_sta_migration_pauses_with_no_deletions(
+    fakes,
+    valid_input,
+    config,
+) -> None:
+    fakes.query.snapshot = fakes.query.snapshot.model_copy(
+        update={"target_products": (), "target_details": (), "empty_box_ids": ()}
+    )
+    full_input = {
+        **valid_input,
+        "target_skus": [],
+        "repair_mode": RepairMode.FULL_STA_MIGRATION.value,
+        "warehouse_operation_status": WarehouseOperationStatus.COMPLETED.value,
+    }
+    graph = build_graph(services=fakes.services)
+
+    paused = graph.invoke(full_input, config=config)
+
+    assert paused["__interrupt__"][0].value["kind"] == "approval"
+    assert paused["repair_plan"]["repair_mode"] == RepairMode.FULL_STA_MIGRATION.value
+    assert paused["repair_plan"]["delete_product_ids"] == []
+    assert paused["repair_plan"]["delete_detail_ids"] == []
+    assert paused["repair_plan"]["delete_empty_box_ids"] == []
+    assert paused["repair_plan"]["retained_product_ids"] == [101, 102]
+    assert paused["repair_plan"]["reset_box_ids"] == [301, 302]
+    assert "full_sta_migration_plan_built" in [
+        event["event"] for event in paused["audit_events"]
+    ]
+
+
+def test_not_started_warehouse_case_uses_standard_rebuild_without_approval(
+    fakes,
+    valid_input,
+    config,
+) -> None:
+    graph = build_graph(services=fakes.services)
+    not_started_input = {
+        **valid_input,
+        "warehouse_operation_status": WarehouseOperationStatus.NOT_STARTED.value,
+    }
+
+    final = graph.invoke(not_started_input, config=config)
+
+    assert "__interrupt__" not in final
+    assert final["workflow_stage"] == "cancelled"
+    assert fakes.query.snapshot_calls == 0
+    assert fakes.repair.calls == []
+    assert fakes.publisher.upload_messages == []
+
+
+def test_unknown_warehouse_status_pauses_before_external_reads(
+    fakes,
+    valid_input,
+    config,
+) -> None:
+    graph = build_graph(services=fakes.services)
+    unknown_input = {
+        **valid_input,
+        "warehouse_operation_status": WarehouseOperationStatus.UNKNOWN.value,
+    }
+
+    paused = graph.invoke(unknown_input, config=config)
+
+    interrupt_value = paused["__interrupt__"][0].value
+    assert interrupt_value["kind"] == "manual_intervention"
+    assert "must be confirmed" in interrupt_value["question"]
+    assert fakes.query.old_sta_calls == 0
+    assert fakes.query.snapshot_calls == 0
+    assert fakes.lingxing.find_calls == 0
+    assert fakes.repair.calls == []
+
+
+def test_unknown_warehouse_status_can_resume_after_operator_confirms_completed(
+    fakes,
+    valid_input,
+    config,
+) -> None:
+    graph = build_graph(services=fakes.services)
+    graph.invoke(
+        {
+            **valid_input,
+            "warehouse_operation_status": WarehouseOperationStatus.UNKNOWN.value,
+        },
+        config=config,
+    )
+
+    paused = graph.invoke(
+        Command(
+            resume={
+                "action": "retry_after_correction",
+                "warehouse_operation_status": WarehouseOperationStatus.COMPLETED.value,
+            }
+        ),
+        config=config,
+    )
+
+    assert paused["__interrupt__"][0].value["kind"] == "approval"
+    assert fakes.query.old_sta_calls == 1
+    assert fakes.lingxing.find_calls == 1
+    assert fakes.query.snapshot_calls == 1
 
 
 def test_rejected_plan_never_writes(fakes, valid_input, config) -> None:

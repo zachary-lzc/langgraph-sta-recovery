@@ -15,6 +15,8 @@ from langgraph_sta_recovery.schemas import (
     ProgressStatus,
     PublishedMessage,
     RepairExecutionResult,
+    RepairMode,
+    WarehouseOperationStatus,
 )
 
 
@@ -33,6 +35,8 @@ class ConfirmedSimulationInput(BaseModel):
     new_sta_name: str
     target_skus: tuple[str, ...]
     reason: str
+    repair_mode: RepairMode = RepairMode.REMOVE_SKUS
+    warehouse_operation_status: WarehouseOperationStatus = WarehouseOperationStatus.UNKNOWN
     profile: SimulationProfile = SimulationProfile.SUCCESS
 
     @field_validator("old_sta_name", "new_sta_name", "reason")
@@ -46,15 +50,16 @@ class ConfirmedSimulationInput(BaseModel):
     @field_validator("target_skus")
     @classmethod
     def normalize_target_skus(cls, value: tuple[str, ...]) -> tuple[str, ...]:
-        normalized = tuple(dict.fromkeys(sku.strip() for sku in value if sku.strip()))
-        if not normalized:
-            raise ValueError("at least one target SKU is required")
-        return normalized
+        return tuple(dict.fromkeys(sku.strip() for sku in value if sku.strip()))
 
     @model_validator(mode="after")
     def require_different_sta_names(self) -> Self:
         if self.old_sta_name == self.new_sta_name:
             raise ValueError("old and new STA names must differ")
+        if self.repair_mode is RepairMode.REMOVE_SKUS and not self.target_skus:
+            raise ValueError("remove_skus requires at least one target SKU")
+        if self.repair_mode is RepairMode.FULL_STA_MIGRATION and self.target_skus:
+            raise ValueError("full_sta_migration must not include target SKUs")
         return self
 
 
@@ -65,6 +70,8 @@ class SimulationIntakeDraft(BaseModel):
     new_sta_name: str | None = None
     target_skus: tuple[str, ...] = ()
     reason: str | None = None
+    repair_mode: RepairMode | None = None
+    warehouse_operation_status: WarehouseOperationStatus | None = None
     profile: SimulationProfile = SimulationProfile.SUCCESS
 
     @field_validator("old_sta_name", "new_sta_name", "reason")
@@ -102,8 +109,12 @@ class SimulationIntakeDraft(BaseModel):
             missing.append("old_sta_name")
         if not self.new_sta_name:
             missing.append("new_sta_name")
-        if not self.target_skus:
+        if self.repair_mode is None:
+            missing.append("repair_mode")
+        if self.repair_mode is RepairMode.REMOVE_SKUS and not self.target_skus:
             missing.append("target_skus")
+        if self.warehouse_operation_status is None:
+            missing.append("warehouse_operation_status")
         if not self.reason:
             missing.append("reason")
         return tuple(missing)
@@ -117,6 +128,10 @@ class SimulationIntakeDraft(BaseModel):
             new_sta_name=self.new_sta_name or "",
             target_skus=self.target_skus,
             reason=self.reason or "",
+            repair_mode=self.repair_mode or RepairMode.REMOVE_SKUS,
+            warehouse_operation_status=(
+                self.warehouse_operation_status or WarehouseOperationStatus.UNKNOWN
+            ),
             profile=self.profile,
         )
 

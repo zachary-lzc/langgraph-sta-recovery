@@ -3,6 +3,7 @@ from pathlib import Path
 
 from langgraph.checkpoint.memory import MemorySaver
 
+from langgraph_sta_recovery.schemas import RepairMode, WarehouseOperationStatus
 from langgraph_sta_recovery.simulation.console import SimulationConsole
 from langgraph_sta_recovery.simulation.models import SimulationIntakeDraft
 from langgraph_sta_recovery.simulation.runner import SimulationRunner
@@ -66,6 +67,8 @@ def complete_draft(old: str = "OLD", new: str = "NEW") -> SimulationIntakeDraft:
         new_sta_name=new,
         target_skus=("SKU-A",),
         reason="商品异常，需要全部移除",
+        repair_mode=RepairMode.REMOVE_SKUS,
+        warehouse_operation_status=WarehouseOperationStatus.COMPLETED,
     )
 
 
@@ -105,6 +108,8 @@ def test_console_asks_only_for_missing_fields_before_confirmation(tmp_path: Path
                 old_sta_name="OLD",
                 target_skus=("SKU-A",),
                 reason="商品异常",
+                repair_mode=RepairMode.REMOVE_SKUS,
+                warehouse_operation_status=WarehouseOperationStatus.COMPLETED,
             )
         ]
     )
@@ -115,6 +120,99 @@ def test_console_asks_only_for_missing_fields_before_confirmation(tmp_path: Path
     assert any("新 STA" in prompt for prompt in io.prompts)
     assert not any("旧 STA" in prompt for prompt in io.prompts)
     assert "最终状态：CANCELLED" in "\n".join(io.output)
+
+
+def test_console_full_migration_does_not_prompt_for_target_sku(tmp_path: Path) -> None:
+    io = ScriptedIO(
+        "旧 STA 到新 STA，无 SKU 整体迁移，已经拣货完成",
+        "yes",
+        "reject",
+        "/exit",
+    )
+    parser = FakeParser(
+        [
+            SimulationIntakeDraft(
+                old_sta_name="OLD",
+                new_sta_name="NEW",
+                target_skus=(),
+                reason="创建失败，需要新建任务，已经拣货完成",
+                repair_mode=RepairMode.FULL_STA_MIGRATION,
+                warehouse_operation_status=WarehouseOperationStatus.COMPLETED,
+            )
+        ]
+    )
+    console = make_console(tmp_path, io, parser, ["SIM-FULL"])
+
+    console.run()
+
+    output = "\n".join(io.output)
+    assert not any("目标 SKU" in prompt for prompt in io.prompts)
+    assert "修复类型：full_sta_migration" in output
+    assert "目标 SKU：无（整体迁移）" in output
+    assert "删除商品：[]" in output
+    assert "迁移商品：[1900]" in output
+
+
+def test_console_asks_for_sku_after_operator_selects_remove_mode(tmp_path: Path) -> None:
+    io = ScriptedIO(
+        "旧 STA 到新 STA，修复方式请人工确认",
+        "remove",
+        "SKU-A",
+        "yes",
+        "reject",
+        "/exit",
+    )
+    parser = FakeParser(
+        [
+            SimulationIntakeDraft(
+                old_sta_name="OLD",
+                new_sta_name="NEW",
+                target_skus=(),
+                reason="商品异常",
+                repair_mode=None,
+                warehouse_operation_status=WarehouseOperationStatus.COMPLETED,
+            )
+        ]
+    )
+    console = make_console(tmp_path, io, parser, ["SIM-REMOVE-PROMPT"])
+
+    console.run()
+
+    assert any("修复类型" in prompt for prompt in io.prompts)
+    assert any("目标 SKU" in prompt for prompt in io.prompts)
+    assert "最终状态：CANCELLED" in "\n".join(io.output)
+
+
+def test_console_clears_extracted_skus_when_operator_selects_full_migration(
+    tmp_path: Path,
+) -> None:
+    io = ScriptedIO(
+        "旧 STA 到新 STA，整体迁移",
+        "full",
+        "yes",
+        "reject",
+        "/exit",
+    )
+    parser = FakeParser(
+        [
+            SimulationIntakeDraft(
+                old_sta_name="OLD",
+                new_sta_name="NEW",
+                target_skus=("STA-TEXT-MISREAD-AS-SKU",),
+                reason="创建失败，仓库已完成作业",
+                repair_mode=None,
+                warehouse_operation_status=WarehouseOperationStatus.COMPLETED,
+            )
+        ]
+    )
+    console = make_console(tmp_path, io, parser, ["SIM-FULL-CLEAR-SKU"])
+
+    console.run()
+
+    output = "\n".join(io.output)
+    assert "输入整理失败" not in output
+    assert "目标 SKU：无（整体迁移）" in output
+    assert "删除商品：[]" in output
 
 
 def test_console_processes_two_independent_cases_in_one_process(tmp_path: Path) -> None:

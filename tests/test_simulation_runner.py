@@ -3,7 +3,11 @@ from pathlib import Path
 import pytest
 from langgraph.checkpoint.memory import MemorySaver
 
-from langgraph_sta_recovery.schemas import WorkflowStage
+from langgraph_sta_recovery.schemas import (
+    RepairMode,
+    WarehouseOperationStatus,
+    WorkflowStage,
+)
 from langgraph_sta_recovery.simulation.models import (
     ConfirmedSimulationInput,
     SimulationProfile,
@@ -33,6 +37,7 @@ def case(profile: SimulationProfile = SimulationProfile.SUCCESS) -> ConfirmedSim
         new_sta_name="NEW",
         target_skus=("SKU-A",),
         reason="remove",
+        warehouse_operation_status=WarehouseOperationStatus.COMPLETED,
         profile=profile,
     )
 
@@ -61,6 +66,40 @@ def test_runner_pauses_for_real_approval_then_completes(tmp_path: Path) -> None:
     ]
     assert after.boxes[0].fba_shipment_id in after.shipment_ids
     assert after.boxes[0].update_weight_flag == 1
+
+
+def test_full_sta_migration_completes_without_deleting_warehouse_data(tmp_path: Path) -> None:
+    runner = make_runner(tmp_path)
+    case_input = ConfirmedSimulationInput(
+        old_sta_name="OLD",
+        new_sta_name="NEW",
+        target_skus=(),
+        reason="warehouse work completed; migrate the full STA mapping",
+        repair_mode=RepairMode.FULL_STA_MIGRATION,
+        warehouse_operation_status=WarehouseOperationStatus.COMPLETED,
+    )
+
+    started = runner.start(case_input=case_input, thread_id="SIM-FULL")
+    before = runner.store.load("SIM-FULL")
+    completed = runner.resume_approval(
+        thread_id="SIM-FULL",
+        action="approve",
+        approved_by="tester",
+    )
+    after = runner.store.load("SIM-FULL")
+
+    assert started.state["repair_plan"]["delete_product_ids"] == []
+    assert started.state["repair_plan"]["delete_detail_ids"] == []
+    assert started.state["repair_plan"]["delete_empty_box_ids"] == []
+    assert completed.workflow_stage == WorkflowStage.COMPLETED.value
+    assert [product.id for product in after.products] == [product.id for product in before.products]
+    assert [detail.id for detail in after.picking_details] == [
+        detail.id for detail in before.picking_details
+    ]
+    assert [box.id for box in after.boxes] == [box.id for box in before.boxes]
+    assert all(
+        product.inbound_plan_id == after.new_sta.inbound_plan_id for product in after.products
+    )
 
 
 def test_rejection_has_no_simulated_side_effects(tmp_path: Path) -> None:

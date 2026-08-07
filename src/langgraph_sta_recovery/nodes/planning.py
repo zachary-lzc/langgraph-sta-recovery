@@ -5,6 +5,7 @@ from typing import Any
 from langgraph_sta_recovery.schemas import (
     NewStaContext,
     RemovalRepairPlan,
+    RepairMode,
     RepairSnapshot,
     ValidationResult,
     WorkflowStage,
@@ -25,16 +26,26 @@ def build_removal_plan(
     snapshot: RepairSnapshot,
     new_sta: NewStaContext,
     target_skus: tuple[str, ...],
+    repair_mode: RepairMode = RepairMode.REMOVE_SKUS,
 ) -> RemovalRepairPlan:
-    delete_product_ids = tuple(sorted(product.id for product in snapshot.target_products))
-    delete_detail_ids = tuple(sorted(detail.id for detail in snapshot.target_details))
-    delete_empty_box_ids = tuple(sorted(snapshot.empty_box_ids))
-    target_ids = set(delete_product_ids)
-    retained_product_ids = tuple(
-        sorted(product.id for product in snapshot.products if product.id not in target_ids)
-    )
-    deleted_box_ids = set(delete_empty_box_ids)
-    reset_box_ids = tuple(sorted(box.id for box in snapshot.boxes if box.id not in deleted_box_ids))
+    if repair_mode is RepairMode.FULL_STA_MIGRATION:
+        delete_product_ids: tuple[int, ...] = ()
+        delete_detail_ids: tuple[int, ...] = ()
+        delete_empty_box_ids: tuple[int, ...] = ()
+        retained_product_ids = tuple(sorted(product.id for product in snapshot.products))
+        reset_box_ids = tuple(sorted(box.id for box in snapshot.boxes))
+    else:
+        delete_product_ids = tuple(sorted(product.id for product in snapshot.target_products))
+        delete_detail_ids = tuple(sorted(detail.id for detail in snapshot.target_details))
+        delete_empty_box_ids = tuple(sorted(snapshot.empty_box_ids))
+        target_ids = set(delete_product_ids)
+        retained_product_ids = tuple(
+            sorted(product.id for product in snapshot.products if product.id not in target_ids)
+        )
+        deleted_box_ids = set(delete_empty_box_ids)
+        reset_box_ids = tuple(
+            sorted(box.id for box in snapshot.boxes if box.id not in deleted_box_ids)
+        )
     return RemovalRepairPlan(
         exception_id=exception_id,
         proposal_version=proposal_version,
@@ -47,6 +58,7 @@ def build_removal_plan(
         delete_empty_box_ids=delete_empty_box_ids,
         retained_product_ids=retained_product_ids,
         reset_box_ids=reset_box_ids,
+        repair_mode=repair_mode,
     )
 
 
@@ -60,13 +72,23 @@ def build_removal_plan_node(state: StaRecoveryState) -> dict[str, Any]:
         snapshot=snapshot,
         new_sta=new_sta,
         target_skus=tuple(state["target_skus"]),
+        repair_mode=RepairMode(state["repair_mode"]),
+    )
+    audit_event = (
+        "removal_plan_built"
+        if plan.repair_mode is RepairMode.REMOVE_SKUS
+        else "full_sta_migration_plan_built"
     )
     return {
         "repair_plan": plan.model_dump(mode="json"),
         "proposal_version": version,
         "approval_status": "pending",
         "workflow_stage": WorkflowStage.APPROVAL.value,
-        "audit_events": _audit("removal_plan_built", proposal_version=version),
+        "audit_events": _audit(
+            audit_event,
+            proposal_version=version,
+            repair_mode=plan.repair_mode.value,
+        ),
     }
 
 
@@ -86,10 +108,17 @@ def explain_repair_plan(
 def validate_repair_plan(state: StaRecoveryState) -> dict[str, Any]:
     plan = RemovalRepairPlan.model_validate(state["repair_plan"])
     errors: list[str] = []
+    if plan.repair_mode.value != state.get("repair_mode"):
+        errors.append("Plan repair mode differs from the request")
     if set(plan.target_skus) != set(state["target_skus"]):
         errors.append("Plan target SKUs differ from the request")
-    if not plan.delete_product_ids:
-        errors.append("Plan must delete at least one target product")
+    if plan.repair_mode is RepairMode.REMOVE_SKUS and not plan.delete_product_ids:
+        errors.append("SKU removal plan must delete at least one target product")
+    if plan.repair_mode is RepairMode.FULL_STA_MIGRATION:
+        if plan.target_skus:
+            errors.append("Full STA migration must not include target SKUs")
+        if plan.delete_product_ids or plan.delete_detail_ids or plan.delete_empty_box_ids:
+            errors.append("Full STA migration must not delete warehouse data")
     if not plan.retained_product_ids:
         errors.append("Plan must retain at least one product")
     if set(plan.delete_product_ids) & set(plan.retained_product_ids):

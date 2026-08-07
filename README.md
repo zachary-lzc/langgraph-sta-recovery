@@ -1,6 +1,6 @@
 # langgraph-sta-recovery
 
-一个用于学习和落地 LangGraph 工程思想的 STA 发货异常恢复项目。当前 V1 聚焦已确认的真实场景：人工已重新创建新 STA，需要把指定 SKU 从旧单据中全部移除，将剩余商品迁移到新 STA，经过人工审批后修复数据库，再触发现有 Java/Pulsar 上传与配送流程。
+一个用于学习和落地 LangGraph 工程思想的 STA 发货异常恢复项目。当前 V1 聚焦仓库已经完成作业、不能整体删除重建的场景：人工重新创建新 STA 后，可以移除指定 SKU 并迁移剩余数据，也可以在无 SKU 变化时整体迁移 STA 映射。方案经过人工审批后修复数据库，再触发现有 Java/Pulsar 上传与配送流程。
 
 项目不是让 AI 自由修改数据库。AI 只负责把确定性方案解释给审批人；查询、校验、事务、重试和流程跳转都由可测试的规则代码完成。
 
@@ -11,6 +11,8 @@
 - 根据名称精确解析旧 STA 与领星中的新 STA。
 - 查询商品、拣货明细和箱子，计算稳定的 `snapshot_hash`。
 - 一次处理一个或多个“全部移除”的 SKU。
+- 支持无目标 SKU 的整体 STA 映射迁移，不删除商品、拣货明细或箱子。
+- 显式区分仓库已作业、未作业和状态未知；未作业案件交回现有删除重建流程。
 - 确定性生成删除商品、删除明细、删除空箱、迁移剩余商品和重置箱子基线的方案。
 - 使用 `interrupt` 暂停并等待人工审批。
 - 审批后重新读取数据；快照变化时自动让旧审批失效。
@@ -19,7 +21,7 @@
 - 发布 `upload_sta_delivery`，验证本轮 `update_weight_flag` 基线已完成。
 - 上传与配送均支持“短期技术重试 + LangGraph 跨阶段恢复”的双层重试。
 
-暂不处理 SKU 部分减量、SKU 替换、仓库现场作业和自动创建新 STA。
+暂不处理 SKU 部分减量、SKU 替换、重新拣货等仓库现场动作和自动创建新 STA。
 
 ## 流程概览
 
@@ -122,7 +124,17 @@ STA 异常演练系统 [SIMULATION]
 并把 SKU-A 全部移除。模拟第一次上传失败后自动重试。
 ```
 
-智谱只把描述整理成候选字段。程序会展示旧 STA、新 STA、目标 SKU、原因和模拟场景；缺少关键字段时继续询问，只有人工输入 `yes` 后才会创建案件。
+智谱只把描述整理成候选字段。程序会展示旧 STA、新 STA、修复类型、仓库作业状态、目标 SKU、原因和模拟场景；缺少关键字段时继续询问，只有人工输入 `yes` 后才会创建案件。
+
+仓库已经完成作业且没有 SKU 需要删除时，可以输入：
+
+```text
+旧 STA RP260803001-NEBUS-0830空运快线-178 创建失败，
+已重建为 RP260803001-NEBUS-0806空运快线-178。
+无 SKU 变化，整体迁移即可，仓库已经拣货完成。
+```
+
+这类案件会生成 `full_sta_migration` 方案：删除商品、拣货明细和箱子的列表全部为空，迁移全部商品并重置全部保留箱子。
 
 Graph 使用和线上相同的 Node、Edge、State、Command、interrupt 和 checkpoint：
 
@@ -197,10 +209,34 @@ uv run sta-recovery start \
   --new-sta-name NEW-STA-NAME \
   --target-sku SKU-A \
   --target-sku SKU-B \
+  --warehouse-operation-status completed \
   --reason "商品异常，需要从优惠 STA 全部移除"
 ```
 
 `exception-id` 同时作为 LangGraph `thread_id`。正常情况下命令会停在 `approval` interrupt，并输出方案版本、快照哈希以及所有预计删除和迁移的记录。
+仓库作业状态默认是 `unknown`；未显式确认时，流程会在查询业务数据前停到人工介入节点。
+人工核实为已完成后，可携带修正状态从入口校验处恢复：
+
+```bash
+uv run sta-recovery resume \
+  --thread-id EX-20260806-001 \
+  --action retry_after_correction \
+  --warehouse-operation-status completed
+```
+
+无 SKU 变化的整体迁移不传 `--target-sku`，并显式指定：
+
+```bash
+uv run sta-recovery start \
+  --exception-id EX-20260806-FULL \
+  --tenant-id storage-prod \
+  --submitted-by lizhichao \
+  --old-sta-name OLD-STA-NAME \
+  --new-sta-name NEW-STA-NAME \
+  --repair-mode full_sta_migration \
+  --warehouse-operation-status completed \
+  --reason "仓库已经完成作业，需要整体迁移 STA 映射"
+```
 
 ## 查看持久化状态
 

@@ -15,6 +15,7 @@ from langgraph_sta_recovery.adapters.mysql import (
 from langgraph_sta_recovery.config import RuntimeSettings, load_runtime_settings
 from langgraph_sta_recovery.graph import build_graph
 from langgraph_sta_recovery.runtime import open_runtime_resources, open_sqlite_checkpointer
+from langgraph_sta_recovery.schemas import RepairMode, WarehouseOperationStatus
 from langgraph_sta_recovery.simulation.config import load_simulation_settings
 from langgraph_sta_recovery.simulation.console import run_simulation_console
 
@@ -74,8 +75,15 @@ def start(
     submitted_by: Annotated[str, typer.Option(help="Operator creating the recovery case.")],
     old_sta_name: Annotated[str, typer.Option()],
     new_sta_name: Annotated[str, typer.Option()],
-    target_sku: Annotated[list[str], typer.Option("--target-sku", help="Repeat for each SKU.")],
-    reason: Annotated[str, typer.Option(help="Why the SKU rows must be removed.")],
+    reason: Annotated[str, typer.Option(help="Why the STA mapping must be repaired.")],
+    repair_mode: Annotated[RepairMode, typer.Option()] = RepairMode.REMOVE_SKUS,
+    warehouse_operation_status: Annotated[
+        WarehouseOperationStatus, typer.Option()
+    ] = WarehouseOperationStatus.UNKNOWN,
+    target_sku: Annotated[
+        list[str] | None,
+        typer.Option("--target-sku", help="Repeat for each SKU in remove_skus mode."),
+    ] = None,
 ) -> None:
     """Start a real read/investigation run and pause for approval."""
 
@@ -86,7 +94,9 @@ def start(
         "submitted_by": submitted_by,
         "old_sta_name": old_sta_name,
         "new_sta_name": new_sta_name,
-        "target_skus": target_sku,
+        "target_skus": target_sku or [],
+        "repair_mode": repair_mode.value,
+        "warehouse_operation_status": warehouse_operation_status.value,
         "reason": reason,
         "messages": [],
         "audit_events": [],
@@ -105,6 +115,10 @@ def resume(
     action: Annotated[ResumeAction, typer.Option()],
     approved_by: Annotated[str | None, typer.Option()] = None,
     comment: Annotated[str, typer.Option()] = "",
+    warehouse_operation_status: Annotated[
+        WarehouseOperationStatus | None,
+        typer.Option(help="Corrected warehouse status for a manual-intervention retry."),
+    ] = None,
     confirm_live_write: Annotated[bool, typer.Option("--confirm-live-write")] = False,
 ) -> None:
     """Resume an approval, wait, or manual-intervention interrupt."""
@@ -121,6 +135,8 @@ def resume(
     payload: dict[str, Any] = {"action": action.value, "comment": comment}
     if approved_by:
         payload["approved_by"] = approved_by
+    if warehouse_operation_status:
+        payload["warehouse_operation_status"] = warehouse_operation_status.value
     with (
         open_runtime_resources(settings) as resources,
         open_sqlite_checkpointer(settings.checkpoint_db_path) as checkpointer,

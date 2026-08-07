@@ -52,6 +52,17 @@ class RepairStatus(StrEnum):
     FAILED = "failed"
 
 
+class RepairMode(StrEnum):
+    REMOVE_SKUS = "remove_skus"
+    FULL_STA_MIGRATION = "full_sta_migration"
+
+
+class WarehouseOperationStatus(StrEnum):
+    COMPLETED = "completed"
+    NOT_STARTED = "not_started"
+    UNKNOWN = "unknown"
+
+
 class OldStaContext(FrozenModel):
     wave_id: int
     wave_picking_no: str
@@ -126,6 +137,7 @@ class RemovalRepairPlan(FrozenModel):
     delete_empty_box_ids: tuple[int, ...]
     retained_product_ids: tuple[int, ...]
     reset_box_ids: tuple[int, ...]
+    repair_mode: RepairMode = RepairMode.REMOVE_SKUS
 
 
 class ValidationResult(FrozenModel):

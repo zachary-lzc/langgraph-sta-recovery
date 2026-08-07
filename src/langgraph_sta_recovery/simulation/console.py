@@ -8,6 +8,7 @@ from uuid import uuid4
 
 from langgraph_sta_recovery.model import ZhipuPlanExplainer, build_zhipu_chat_model
 from langgraph_sta_recovery.runtime import open_sqlite_checkpointer
+from langgraph_sta_recovery.schemas import RepairMode, WarehouseOperationStatus
 from langgraph_sta_recovery.simulation.config import SimulationSettings
 from langgraph_sta_recovery.simulation.intake import ZhipuIssueParser
 from langgraph_sta_recovery.simulation.models import (
@@ -20,7 +21,9 @@ from langgraph_sta_recovery.simulation.store import SimulationCaseNotFoundError,
 FIELD_PROMPTS = {
     "old_sta_name": "请输入旧 STA：",
     "new_sta_name": "请输入新 STA：",
+    "repair_mode": "请输入修复类型 [full/remove]：",
     "target_skus": "请输入目标 SKU，多个值用逗号分隔：",
+    "warehouse_operation_status": "请输入仓库作业状态 [completed/not_started/unknown]：",
     "reason": "请输入异常原因：",
 }
 
@@ -86,14 +89,25 @@ class SimulationConsole:
 
     def _fill_missing_fields(self, draft: SimulationIntakeDraft) -> SimulationIntakeDraft:
         values = draft.model_dump(mode="python")
-        for field in draft.missing_fields():
+        while True:
+            current = SimulationIntakeDraft.model_validate(values)
+            missing = current.missing_fields()
+            if not missing:
+                return current
+            field = missing[0]
             entered = self.input_fn(FIELD_PROMPTS[field]).strip()
             if field == "target_skus":
                 entered = entered.replace("，", ",")
                 values[field] = tuple(part.strip() for part in entered.split(",") if part.strip())
+            elif field == "repair_mode":
+                repair_mode = _parse_repair_mode(entered)
+                values[field] = repair_mode
+                if repair_mode == RepairMode.FULL_STA_MIGRATION.value:
+                    values["target_skus"] = ()
+            elif field == "warehouse_operation_status":
+                values[field] = _parse_operation_status(entered)
             else:
                 values[field] = entered
-        return SimulationIntakeDraft.model_validate(values)
 
     def _approval_loop(self, result: SimulationRunResult) -> None:
         while result.interrupt_kind == "approval":
@@ -175,7 +189,9 @@ class SimulationConsole:
             "\n[SIMULATION] 智谱整理结果\n"
             f"旧 STA：{value.old_sta_name}\n"
             f"新 STA：{value.new_sta_name}\n"
-            f"目标 SKU：{', '.join(value.target_skus)}\n"
+            f"修复类型：{value.repair_mode.value}\n"
+            f"仓库作业状态：{value.warehouse_operation_status.value}\n"
+            f"目标 SKU：{', '.join(value.target_skus) or '无（整体迁移）'}\n"
             f"异常原因：{value.reason}\n"
             f"模拟场景：{value.profile.value}"
         )
@@ -188,6 +204,7 @@ class SimulationConsole:
                 "\n[SIMULATION] 等待审批\n"
                 f"案件：{result.thread_id}\n"
                 f"方案版本：{payload.get('proposal_version')}\n"
+                f"修复类型：{payload.get('repair_mode')}\n"
                 f"快照：{payload.get('snapshot_hash')}\n"
                 f"删除商品：{plan.get('delete_product_ids', [])}\n"
                 f"删除明细：{plan.get('delete_detail_ids', [])}\n"
@@ -233,3 +250,23 @@ def run_simulation_console(settings: SimulationSettings) -> None:
 def _new_thread_id() -> str:
     timestamp = datetime.now().strftime("%Y%m%d-%H%M%S")
     return f"SIM-{timestamp}-{uuid4().hex[:6]}"
+
+
+def _parse_repair_mode(value: str) -> str:
+    normalized = value.strip().lower().replace(" ", "")
+    if normalized in {"full", "full_sta_migration", "整体迁移", "整体替换", "无sku"}:
+        return RepairMode.FULL_STA_MIGRATION.value
+    if normalized in {"remove", "remove_skus", "删除sku", "移除sku"}:
+        return RepairMode.REMOVE_SKUS.value
+    return value.strip()
+
+
+def _parse_operation_status(value: str) -> str:
+    normalized = value.strip().lower().replace(" ", "")
+    if normalized in {"completed", "完成", "已完成", "已作业", "拣货完成"}:
+        return WarehouseOperationStatus.COMPLETED.value
+    if normalized in {"not_started", "未开始", "未作业", "未操作"}:
+        return WarehouseOperationStatus.NOT_STARTED.value
+    if normalized in {"unknown", "未知", "不确定"}:
+        return WarehouseOperationStatus.UNKNOWN.value
+    return value.strip()

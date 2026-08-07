@@ -21,6 +21,8 @@ class StaRecoveryState(TypedDict, total=False):
     old_sta_name: str
     new_sta_name: str
     target_skus: list[str]
+    repair_mode: str
+    warehouse_operation_status: str
     reason: str
     request_valid: bool
     old_sta: dict[str, Any]
@@ -28,6 +30,7 @@ class StaRecoveryState(TypedDict, total=False):
     snapshot: dict[str, Any]
     snapshot_hash: str
     eligibility_valid: bool
+    eligibility_disposition: str
     repair_plan: dict[str, Any]
     plan_explanation: str
     proposal_version: int

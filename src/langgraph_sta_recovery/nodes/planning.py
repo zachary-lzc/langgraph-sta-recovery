@@ -1,17 +1,21 @@
 """Deterministic repair planning and AI-only explanation."""
 
-from typing import Any
+from typing import Any, Literal
+
+from langgraph.types import Command
 
 from langgraph_sta_recovery.schemas import (
     NewStaContext,
     RemovalRepairPlan,
     RepairMode,
     RepairSnapshot,
+    SqlPreview,
     ValidationResult,
     WorkflowStage,
 )
 from langgraph_sta_recovery.services import RecoveryServices
 from langgraph_sta_recovery.snapshot import calculate_snapshot_hash
+from langgraph_sta_recovery.sql_preview import build_sql_preview
 from langgraph_sta_recovery.state import StaRecoveryState
 
 
@@ -92,6 +96,36 @@ def build_removal_plan_node(state: StaRecoveryState) -> dict[str, Any]:
     }
 
 
+def build_sql_preview_node(
+    state: StaRecoveryState,
+) -> Command[Literal["explain_repair_plan", "request_manual_intervention"]]:
+    try:
+        plan = RemovalRepairPlan.model_validate(state["repair_plan"])
+        preview = build_sql_preview(plan)
+    except (KeyError, TypeError, ValueError) as exc:
+        error = f"SQL preview generation failed: {exc}"
+        return Command(
+            update={
+                "workflow_stage": WorkflowStage.MANUAL.value,
+                "pending_question": error,
+                "error": error,
+                "audit_events": _audit("sql_preview_generation_failed", error=error),
+            },
+            goto="request_manual_intervention",
+        )
+    return Command(
+        update={
+            "sql_preview": preview.model_dump(mode="json"),
+            "audit_events": _audit(
+                "sql_preview_built",
+                proposal_version=preview.proposal_version,
+                statement_count=preview.statement_count,
+            ),
+        },
+        goto="explain_repair_plan",
+    )
+
+
 def explain_repair_plan(
     state: StaRecoveryState,
     *,
@@ -108,6 +142,11 @@ def explain_repair_plan(
 def validate_repair_plan(state: StaRecoveryState) -> dict[str, Any]:
     plan = RemovalRepairPlan.model_validate(state["repair_plan"])
     errors: list[str] = []
+    try:
+        preview = SqlPreview.model_validate(state["sql_preview"])
+    except (KeyError, TypeError, ValueError) as exc:
+        preview = None
+        errors.append(f"SQL preview is invalid: {exc}")
     if plan.repair_mode.value != state.get("repair_mode"):
         errors.append("Plan repair mode differs from the request")
     if set(plan.target_skus) != set(state["target_skus"]):
@@ -129,6 +168,20 @@ def validate_repair_plan(state: StaRecoveryState) -> dict[str, Any]:
         errors.append("Old and new STA store sid differ")
     if plan.snapshot_hash != state.get("snapshot_hash"):
         errors.append("Plan hash differs from the collected snapshot")
+    if preview is not None:
+        if preview.proposal_version != plan.proposal_version:
+            errors.append("SQL preview proposal version differs from the plan")
+        if preview.snapshot_hash != plan.snapshot_hash:
+            errors.append("SQL preview snapshot hash differs from the plan")
+        expected_ids = {
+            "delete_product_ids": plan.delete_product_ids,
+            "delete_detail_ids": plan.delete_detail_ids,
+            "delete_empty_box_ids": plan.delete_empty_box_ids,
+            "retained_product_ids": plan.retained_product_ids,
+            "reset_box_ids": plan.reset_box_ids,
+        }
+        if preview.affected_ids.model_dump(mode="python") != expected_ids:
+            errors.append("SQL preview affected IDs differ from the plan")
     result = ValidationResult(valid=not errors, errors=tuple(errors))
     return {
         "validation_result": result.model_dump(mode="json"),

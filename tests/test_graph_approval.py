@@ -1,5 +1,6 @@
 from langgraph.types import Command
 
+import langgraph_sta_recovery.nodes.planning as planning_module
 from langgraph_sta_recovery.graph import build_graph
 from langgraph_sta_recovery.schemas import RepairMode, WarehouseOperationStatus
 
@@ -14,6 +15,22 @@ def test_graph_pauses_before_database_write(fakes, valid_input, config) -> None:
     assert "removal_plan_built" in [event["event"] for event in paused["audit_events"]]
     assert fakes.repair.calls == []
     assert fakes.publisher.upload_messages == []
+
+
+def test_approval_contains_sql_preview_matching_plan(fakes, valid_input, config) -> None:
+    graph = build_graph(services=fakes.services)
+
+    paused = graph.invoke(valid_input, config=config)
+
+    payload = paused["__interrupt__"][0].value
+    preview = payload["sql_preview"]
+    plan = payload["repair_plan"]
+    assert preview["snapshot_hash"] == payload["snapshot_hash"]
+    assert preview["proposal_version"] == payload["proposal_version"]
+    assert preview["affected_ids"]["delete_product_ids"] == plan["delete_product_ids"]
+    assert preview["affected_ids"]["retained_product_ids"] == plan["retained_product_ids"]
+    assert "DELETE FROM sta_shipments_plan_product" in preview["expanded_sql"]
+    assert fakes.repair.calls == []
 
 
 def test_completed_full_sta_migration_pauses_with_no_deletions(
@@ -41,6 +58,7 @@ def test_completed_full_sta_migration_pauses_with_no_deletions(
     assert paused["repair_plan"]["delete_empty_box_ids"] == []
     assert paused["repair_plan"]["retained_product_ids"] == [101, 102]
     assert paused["repair_plan"]["reset_box_ids"] == [301, 302]
+    assert "DELETE FROM" not in paused["sql_preview"]["expanded_sql"]
     assert "full_sta_migration_plan_built" in [
         event["event"] for event in paused["audit_events"]
     ]
@@ -166,4 +184,26 @@ def test_changed_snapshot_invalidates_approval(fakes, valid_input, config) -> No
 
     assert paused["__interrupt__"][0].value["kind"] == "approval"
     assert paused["proposal_version"] == 2
+    assert paused["sql_preview"]["proposal_version"] == 2
+    assert paused["sql_preview"]["snapshot_hash"] == paused["snapshot_hash"]
+    assert fakes.repair.calls == []
+
+
+def test_sql_preview_failure_stops_for_manual_intervention(
+    monkeypatch,
+    fakes,
+    valid_input,
+    config,
+) -> None:
+    def fail_preview(plan):
+        raise ValueError("preview unavailable")
+
+    monkeypatch.setattr(planning_module, "build_sql_preview", fail_preview)
+    graph = build_graph(services=fakes.services)
+
+    paused = graph.invoke(valid_input, config=config)
+
+    interrupt_value = paused["__interrupt__"][0].value
+    assert interrupt_value["kind"] == "manual_intervention"
+    assert "preview unavailable" in interrupt_value["question"]
     assert fakes.repair.calls == []

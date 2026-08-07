@@ -22,6 +22,7 @@ from langgraph_sta_recovery.nodes.intake import (
 )
 from langgraph_sta_recovery.nodes.planning import (
     build_removal_plan_node,
+    build_sql_preview_node,
     explain_repair_plan,
     route_plan_validation,
     validate_repair_plan,
@@ -77,6 +78,7 @@ def build_graph(
     )
     workflow.add_node("check_business_eligibility", check_business_eligibility)
     workflow.add_node("build_removal_plan", build_removal_plan_node)
+    workflow.add_node("build_sql_preview", build_sql_preview_node)
     workflow.add_node(
         "explain_repair_plan",
         partial(explain_repair_plan, services=services),
@@ -137,7 +139,7 @@ def build_graph(
     workflow.add_edge("normalize_request", "validate_request")
     workflow.add_conditional_edges("validate_request", route_request)
     workflow.add_conditional_edges("check_business_eligibility", route_eligibility)
-    workflow.add_edge("build_removal_plan", "explain_repair_plan")
+    workflow.add_edge("build_removal_plan", "build_sql_preview")
     workflow.add_edge("explain_repair_plan", "validate_repair_plan")
     workflow.add_conditional_edges("validate_repair_plan", route_plan_validation)
     workflow.add_edge("execute_repair_transaction", "verify_repair_result")

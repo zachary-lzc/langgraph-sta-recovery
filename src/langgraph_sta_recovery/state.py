@@ -32,6 +32,7 @@ class StaRecoveryState(TypedDict, total=False):
     eligibility_valid: bool
     eligibility_disposition: str
     repair_plan: dict[str, Any]
+    sql_preview: dict[str, Any]
     plan_explanation: str
     proposal_version: int
     validation_result: dict[str, Any]

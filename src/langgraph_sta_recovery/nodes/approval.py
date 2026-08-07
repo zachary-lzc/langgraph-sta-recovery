@@ -27,6 +27,7 @@ def request_approval(
             "warehouse_operation_status": state["warehouse_operation_status"],
             "target_skus": state["target_skus"],
             "repair_plan": state["repair_plan"],
+            "sql_preview": state["sql_preview"],
             "plan_explanation": state["plan_explanation"],
             "instructions": "Approve, revise, or reject this exact proposal version.",
         }

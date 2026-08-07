@@ -2,6 +2,7 @@
 
 from datetime import datetime
 from enum import StrEnum
+from typing import Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field
 
@@ -138,6 +139,27 @@ class RemovalRepairPlan(FrozenModel):
     retained_product_ids: tuple[int, ...]
     reset_box_ids: tuple[int, ...]
     repair_mode: RepairMode = RepairMode.REMOVE_SKUS
+
+
+class SqlAffectedIds(FrozenModel):
+    delete_product_ids: tuple[int, ...]
+    delete_detail_ids: tuple[int, ...]
+    delete_empty_box_ids: tuple[int, ...]
+    retained_product_ids: tuple[int, ...]
+    reset_box_ids: tuple[int, ...]
+
+
+class SqlPreview(FrozenModel):
+    mode: Literal["simulation_preview"] = "simulation_preview"
+    proposal_version: int
+    snapshot_hash: str
+    affected_ids: SqlAffectedIds
+    logic_summary: tuple[str, ...]
+    parameterized_sql: str
+    parameters: dict[str, Any]
+    expanded_sql: str
+    statement_count: int
+    warnings: tuple[str, ...]
 
 
 class ValidationResult(FrozenModel):

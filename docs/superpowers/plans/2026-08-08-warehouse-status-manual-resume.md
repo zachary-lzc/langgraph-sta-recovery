@@ -32,7 +32,7 @@
 - 修改：`src/langgraph_sta_recovery/nodes/approval.py`
 - 测试：`tests/test_graph_approval.py`
 
-- [ ] **步骤 1：编写原因码和恢复审计的失败测试**
+- [x] **步骤 1：编写原因码和恢复审计的失败测试**
 
 在 `tests/test_graph_approval.py` 增加：
 
@@ -101,7 +101,7 @@ def test_manual_completed_confirmation_is_audited_and_reaches_approval(
     }
 ```
 
-- [ ] **步骤 2：运行测试并确认正确失败**
+- [x] **步骤 2：运行测试并确认正确失败**
 
 运行：
 
@@ -113,7 +113,7 @@ def test_manual_completed_confirmation_is_audited_and_reaches_approval(
 
 预期：第一个测试因 interrupt 不含 `reason_code` 失败，第二个测试因审计详情为空失败。
 
-- [ ] **步骤 3：增加原因枚举和 State 字段**
+- [x] **步骤 3：增加原因枚举和 State 字段**
 
 在 `schemas.py` 增加：
 
@@ -130,7 +130,7 @@ class ManualReasonCode(StrEnum):
 manual_reason_code: str | None
 ```
 
-- [ ] **步骤 4：让请求校验写入明确原因和问题**
+- [x] **步骤 4：让请求校验写入明确原因和问题**
 
 `validate_request()` 在状态为 `unknown` 时返回：
 
@@ -144,7 +144,7 @@ pending_question = (
 
 合法请求或其他错误路径返回 `manual_reason_code=None`；不得把 `unknown` 自动改成 `completed`。
 
-- [ ] **步骤 5：扩展 interrupt 和审计详情**
+- [x] **步骤 5：扩展 interrupt 和审计详情**
 
 `request_manual_intervention()` 的载荷增加：
 
@@ -165,13 +165,13 @@ pending_question = (
 
 并清空 `manual_reason_code`、`pending_question` 和 `error` 后回到 `validate_request`。
 
-- [ ] **步骤 6：运行 Graph 测试验证通过**
+- [x] **步骤 6：运行 Graph 测试验证通过**
 
 运行：`.venv/bin/pytest -q tests/test_graph_approval.py`
 
 预期：全部通过。
 
-- [ ] **步骤 7：提交 Graph 契约**
+- [x] **步骤 7：提交 Graph 契约**
 
 ```bash
 git add src/langgraph_sta_recovery/schemas.py \
@@ -188,7 +188,7 @@ git commit -m "feat: identify warehouse status confirmation interrupts"
 - 修改：`src/langgraph_sta_recovery/simulation/runner.py`
 - 测试：`tests/test_simulation_runner.py`
 
-- [ ] **步骤 1：编写 completed 恢复的失败测试**
+- [x] **步骤 1：编写 completed 恢复的失败测试**
 
 在 `tests/test_simulation_runner.py` 增加辅助输入和测试：
 
@@ -223,13 +223,13 @@ def test_runner_resumes_unknown_full_migration_after_completed_confirmation(
     assert resumed.state["repair_plan"]["delete_product_ids"] == []
 ```
 
-- [ ] **步骤 2：运行测试并确认失败**
+- [x] **步骤 2：运行测试并确认失败**
 
 运行：`.venv/bin/pytest -q tests/test_simulation_runner.py::test_runner_resumes_unknown_full_migration_after_completed_confirmation`
 
 预期：FAIL，`SimulationRunner` 尚无 `resume_manual_intervention`。
 
-- [ ] **步骤 3：实现最小人工恢复入口**
+- [x] **步骤 3：实现最小人工恢复入口**
 
 在 `SimulationRunner` 增加：
 
@@ -260,7 +260,7 @@ def resume_manual_intervention(
 
 从 `schemas` 导入 `WarehouseOperationStatus`。
 
-- [ ] **步骤 4：编写 not_started 恢复测试**
+- [x] **步骤 4：编写 not_started 恢复测试**
 
 ```python
 def test_runner_cancels_unknown_case_after_not_started_confirmation(
@@ -282,13 +282,13 @@ def test_runner_cancels_unknown_case_after_not_started_confirmation(
     assert world.published_messages == []
 ```
 
-- [ ] **步骤 5：运行 Runner 测试验证通过**
+- [x] **步骤 5：运行 Runner 测试验证通过**
 
 运行：`.venv/bin/pytest -q tests/test_simulation_runner.py`
 
 预期：全部通过。
 
-- [ ] **步骤 6：提交 Runner 恢复功能**
+- [x] **步骤 6：提交 Runner 恢复功能**
 
 ```bash
 git add src/langgraph_sta_recovery/simulation/runner.py tests/test_simulation_runner.py
@@ -301,7 +301,7 @@ git commit -m "feat: resume manual warehouse confirmations"
 - 修改：`src/langgraph_sta_recovery/simulation/console.py`
 - 测试：`tests/test_simulation_console.py`
 
-- [ ] **步骤 1：编写 completed 交互的失败测试**
+- [x] **步骤 1：编写 completed 交互的失败测试**
 
 在 `tests/test_simulation_console.py` 增加：
 
@@ -338,13 +338,13 @@ def test_console_confirms_completed_then_shows_full_migration_approval(
     assert "DELETE FROM" not in output
 ```
 
-- [ ] **步骤 2：运行测试并确认失败**
+- [x] **步骤 2：运行测试并确认失败**
 
 运行：`.venv/bin/pytest -q tests/test_simulation_console.py::test_console_confirms_completed_then_shows_full_migration_approval`
 
 预期：FAIL，控制台尚未提供仓库状态确认提示。
 
-- [ ] **步骤 3：实现统一 interrupt 循环**
+- [x] **步骤 3：实现统一 interrupt 循环**
 
 把 `_approval_loop()` 扩展为 `_interrupt_loop()`：
 
@@ -377,7 +377,7 @@ cancel -> terminate + None
 
 无效输入必须在当前提示中重试。
 
-- [ ] **步骤 4：为人工确认 interrupt 增加专用展示**
+- [x] **步骤 4：为人工确认 interrupt 增加专用展示**
 
 `_render_result()` 在稳定原因码存在时输出：
 
@@ -389,7 +389,7 @@ cancel -> terminate + None
 
 不得把尚未结束的 `manual` 阶段显示成“最终状态”。
 
-- [ ] **步骤 5：增加 cancel 和通用人工异常测试**
+- [x] **步骤 5：增加 cancel 和通用人工异常测试**
 
 ```python
 def test_console_can_cancel_warehouse_confirmation(tmp_path: Path) -> None:
@@ -451,13 +451,13 @@ def test_console_does_not_offer_warehouse_choices_for_generic_manual_error(
     assert not any("completed/not_started/cancel" in prompt for prompt in io.prompts)
 ```
 
-- [ ] **步骤 6：运行 Console 测试验证通过**
+- [x] **步骤 6：运行 Console 测试验证通过**
 
 运行：`.venv/bin/pytest -q tests/test_simulation_console.py`
 
 预期：全部通过。
 
-- [ ] **步骤 7：提交控制台交互**
+- [x] **步骤 7：提交控制台交互**
 
 ```bash
 git add src/langgraph_sta_recovery/simulation/console.py tests/test_simulation_console.py
@@ -470,7 +470,7 @@ git commit -m "feat: confirm warehouse status in simulation console"
 - 修改：`README.md`
 - 修改：`docs/superpowers/plans/2026-08-08-warehouse-status-manual-resume.md`
 
-- [ ] **步骤 1：更新 README**
+- [x] **步骤 1：更新 README**
 
 在模拟控制台章节加入交互示例：
 
@@ -485,7 +485,7 @@ git commit -m "feat: confirm warehouse status in simulation console"
 
 并说明只有人工选择 `completed` 后才会复用原拣货和装箱数据；整体迁移仍不删除任何仓库记录。
 
-- [ ] **步骤 2：运行定向回归**
+- [x] **步骤 2：运行定向回归**
 
 运行：
 
@@ -500,7 +500,7 @@ git commit -m "feat: confirm warehouse status in simulation console"
 
 预期：全部通过。
 
-- [ ] **步骤 3：运行完整质量检查**
+- [x] **步骤 3：运行完整质量检查**
 
 运行：
 
@@ -513,13 +513,13 @@ git status --short
 
 预期：测试和 Ruff 全部通过，无空白错误；`.env` 不在变更中。
 
-- [ ] **步骤 4：人工检查模拟控制台启动**
+- [x] **步骤 4：人工检查模拟控制台启动**
 
 运行：`.venv/bin/sta-recovery demo console`
 
 确认 Banner 和输入提示正常显示后输入 `/exit`，预期正常退出且不连接 MySQL、领星或 Pulsar。
 
-- [ ] **步骤 5：提交文档和计划状态**
+- [x] **步骤 5：提交文档和计划状态**
 
 ```bash
 git add README.md docs/superpowers/plans/2026-08-08-warehouse-status-manual-resume.md

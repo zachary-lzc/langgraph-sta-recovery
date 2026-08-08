@@ -136,6 +136,24 @@ STA 异常演练系统 [SIMULATION]
 
 这类案件会生成 `full_sta_migration` 方案：删除商品、拣货明细和箱子的列表全部为空，迁移全部商品并重置全部保留箱子。
 
+如果智谱无法确定仓库作业状态，Graph 不会自动放行，而是通过 `interrupt` 暂停并让操作人员在同一个案件中确认：
+
+```text
+[INTERRUPT] request_manual_intervention      流程暂停：manual_intervention
+
+[SIMULATION] 等待仓库状态确认
+确认仓库状态 [completed/not_started/cancel]：completed
+[NODE] validate_request                     输入校验完成
+...
+[INTERRUPT] request_approval                流程暂停：approval
+```
+
+- `completed`：确认可以复用原有拣货和装箱数据，继续整体迁移和 SQL 审批；
+- `not_started`：取消异常修复，交给标准创建或重建流程；
+- `cancel`：终止当前案件。
+
+只有人工选择 `completed` 后，State 才会从 `unknown` 更新为 `completed`。整体迁移仍不删除任何商品、拣货明细或箱子，只更新新 STA 映射，并把保留箱子的 `update_weight_flag` 重置为 `0`，以重新触发上传和配送流程。
+
 确认输入后，控制台会按真实 Graph 顺序实时打印每个 Node 的完成事件：
 
 ```text

@@ -8,7 +8,11 @@ from uuid import uuid4
 
 from langgraph_sta_recovery.model import ZhipuPlanExplainer, build_zhipu_chat_model
 from langgraph_sta_recovery.runtime import open_sqlite_checkpointer
-from langgraph_sta_recovery.schemas import RepairMode, WarehouseOperationStatus
+from langgraph_sta_recovery.schemas import (
+    ManualReasonCode,
+    RepairMode,
+    WarehouseOperationStatus,
+)
 from langgraph_sta_recovery.simulation.config import SimulationSettings
 from langgraph_sta_recovery.simulation.intake import ZhipuIssueParser
 from langgraph_sta_recovery.simulation.models import (
@@ -94,7 +98,7 @@ class SimulationConsole:
             self.output_fn(f"案件启动失败：{exc}")
             return
         self._render_result(result)
-        self._approval_loop(result)
+        self._interrupt_loop(result)
 
     def _fill_missing_fields(self, draft: SimulationIntakeDraft) -> SimulationIntakeDraft:
         values = draft.model_dump(mode="python")
@@ -118,26 +122,64 @@ class SimulationConsole:
             else:
                 values[field] = entered
 
-    def _approval_loop(self, result: SimulationRunResult) -> None:
-        while result.interrupt_kind == "approval":
-            action = self.input_fn("审批操作 [approve/revise/reject]：").strip().lower()
-            if action not in {"approve", "revise", "reject"}:
-                self.output_fn("无效审批操作，请输入 approve、revise 或 reject。")
+    def _interrupt_loop(self, result: SimulationRunResult) -> None:
+        while result.interrupt_kind is not None:
+            if result.interrupt_kind == "approval":
+                action = self.input_fn("审批操作 [approve/revise/reject]：").strip().lower()
+                if action not in {"approve", "revise", "reject"}:
+                    self.output_fn("无效审批操作，请输入 approve、revise 或 reject。")
+                    continue
+                try:
+                    result = self.runner.resume_approval(
+                        thread_id=result.thread_id,
+                        action=action,
+                        approved_by=self.runner.operator if action == "approve" else None,
+                        progress_callback=self._render_progress,
+                    )
+                except Exception as exc:
+                    self.output_fn(f"案件恢复失败：{exc}")
+                    return
+                self._render_result(result)
                 continue
+
+            payload = result.interrupt_payload or {}
+            if payload.get("reason_code") != (
+                ManualReasonCode.WAREHOUSE_STATUS_CONFIRMATION_REQUIRED.value
+            ):
+                question = payload.get("question") or result.state.get("error")
+                self.output_fn(f"案件已停止并等待人工处理：{question}")
+                return
+
+            entered = self.input_fn(
+                "确认仓库状态 [completed/not_started/cancel]："
+            ).strip()
+            normalized = entered.lower().replace(" ", "")
+            if normalized in {"cancel", "取消"}:
+                action = "terminate"
+                status = None
+            else:
+                parsed = _parse_operation_status(entered)
+                if parsed not in {
+                    WarehouseOperationStatus.COMPLETED.value,
+                    WarehouseOperationStatus.NOT_STARTED.value,
+                }:
+                    self.output_fn(
+                        "无效仓库状态，请输入 completed、not_started 或 cancel。"
+                    )
+                    continue
+                action = "retry_after_correction"
+                status = WarehouseOperationStatus(parsed)
             try:
-                result = self.runner.resume_approval(
+                result = self.runner.resume_manual_intervention(
                     thread_id=result.thread_id,
                     action=action,
-                    approved_by=self.runner.operator if action == "approve" else None,
+                    warehouse_operation_status=status,
                     progress_callback=self._render_progress,
                 )
             except Exception as exc:
                 self.output_fn(f"案件恢复失败：{exc}")
                 return
             self._render_result(result)
-        if result.interrupt_kind == "manual_intervention":
-            question = (result.interrupt_payload or {}).get("question") or result.state.get("error")
-            self.output_fn(f"案件已停止并等待人工处理：{question}")
 
     def _handle_command(self, command: str) -> None:
         if command == "/help":
@@ -223,8 +265,17 @@ class SimulationConsole:
         )
 
     def _render_result(self, result: SimulationRunResult) -> None:
+        payload = result.interrupt_payload or {}
+        if payload.get("reason_code") == (
+            ManualReasonCode.WAREHOUSE_STATUS_CONFIRMATION_REQUIRED.value
+        ):
+            self.output_fn(
+                "\n[SIMULATION] 等待仓库状态确认\n"
+                f"案件：{result.thread_id}\n"
+                f"问题：{payload.get('question') or result.state.get('error')}"
+            )
+            return
         if result.interrupt_kind == "approval":
-            payload = result.interrupt_payload or {}
             plan = payload.get("repair_plan") or {}
             preview = payload.get("sql_preview") or {}
             logic_summary = "\n".join(

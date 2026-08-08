@@ -6,7 +6,7 @@ from langgraph.checkpoint.memory import MemorySaver
 from langgraph_sta_recovery.schemas import RepairMode, WarehouseOperationStatus
 from langgraph_sta_recovery.simulation.console import SimulationConsole
 from langgraph_sta_recovery.simulation.models import SimulationIntakeDraft
-from langgraph_sta_recovery.simulation.runner import SimulationRunner
+from langgraph_sta_recovery.simulation.runner import SimulationRunner, SimulationRunResult
 from langgraph_sta_recovery.simulation.store import SimulationCaseStore
 
 
@@ -195,6 +195,105 @@ def test_console_full_migration_does_not_prompt_for_target_sku(tmp_path: Path) -
     assert "目标 SKU：无（整体迁移）" in output
     assert "删除商品：[]" in output
     assert "迁移商品：[1900]" in output
+
+
+def test_console_confirms_completed_then_shows_full_migration_approval(
+    tmp_path: Path,
+) -> None:
+    draft = SimulationIntakeDraft(
+        old_sta_name="OLD",
+        new_sta_name="NEW",
+        target_skus=(),
+        reason="创建失败，复用仓库作业结果",
+        repair_mode=RepairMode.FULL_STA_MIGRATION,
+        warehouse_operation_status=WarehouseOperationStatus.UNKNOWN,
+    )
+    io = ScriptedIO(
+        "整体迁移旧 STA 到新 STA",
+        "yes",
+        "completed",
+        "reject",
+        "/exit",
+    )
+    console = make_console(
+        tmp_path,
+        io,
+        FakeParser([draft]),
+        ["SIM-MANUAL-CONSOLE"],
+    )
+
+    console.run()
+
+    output = "\n".join(io.output)
+    assert "等待仓库状态确认" in output
+    assert any("completed/not_started/cancel" in prompt for prompt in io.prompts)
+    assert "[NODE] validate_request" in output
+    assert "等待审批" in output
+    assert "修复类型：full_sta_migration" in output
+    assert "删除商品：[]" in output
+    assert "DELETE FROM" not in output
+
+
+def test_console_can_cancel_warehouse_confirmation(tmp_path: Path) -> None:
+    draft = SimulationIntakeDraft(
+        old_sta_name="OLD",
+        new_sta_name="NEW",
+        target_skus=(),
+        reason="创建失败，复用仓库作业结果",
+        repair_mode=RepairMode.FULL_STA_MIGRATION,
+        warehouse_operation_status=WarehouseOperationStatus.UNKNOWN,
+    )
+    io = ScriptedIO(
+        "整体迁移旧 STA 到新 STA",
+        "yes",
+        "cancel",
+        "/exit",
+    )
+    console = make_console(
+        tmp_path,
+        io,
+        FakeParser([draft]),
+        ["SIM-MANUAL-CANCEL"],
+    )
+
+    console.run()
+
+    output = "\n".join(io.output)
+    assert "等待仓库状态确认" in output
+    assert "最终状态：CANCELLED" in output
+    assert "等待审批" not in output
+
+
+def test_console_does_not_offer_warehouse_choices_for_generic_manual_error() -> None:
+    class ManualStopRunner:
+        operator = "tester"
+
+        def resume_manual_intervention(self, **kwargs):
+            raise AssertionError("generic manual errors must not be auto-resumed")
+
+    io = ScriptedIO()
+    console = SimulationConsole(
+        parser=FakeParser([]),
+        runner=ManualStopRunner(),
+        input_fn=io.input,
+        output_fn=io.write,
+    )
+    result = SimulationRunResult(
+        thread_id="SIM-GENERIC-MANUAL",
+        workflow_stage="manual",
+        interrupt_kind="manual_intervention",
+        interrupt_payload={
+            "kind": "manual_intervention",
+            "reason_code": None,
+            "question": "数据库快照读取失败",
+        },
+        state={"error": "数据库快照读取失败"},
+    )
+
+    console._interrupt_loop(result)
+
+    assert "案件已停止并等待人工处理：数据库快照读取失败" in io.output
+    assert not any("completed/not_started/cancel" in prompt for prompt in io.prompts)
 
 
 def test_console_asks_for_sku_after_operator_selects_remove_mode(tmp_path: Path) -> None:

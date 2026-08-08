@@ -64,6 +64,12 @@ class WarehouseOperationStatus(StrEnum):
     UNKNOWN = "unknown"
 
 
+class ManualReasonCode(StrEnum):
+    WAREHOUSE_STATUS_CONFIRMATION_REQUIRED = (
+        "warehouse_operation_status_confirmation_required"
+    )
+
+
 class OldStaContext(FrozenModel):
     wave_id: int
     wave_picking_no: str

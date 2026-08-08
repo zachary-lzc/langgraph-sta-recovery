@@ -63,6 +63,7 @@ class StaRecoveryState(TypedDict, total=False):
     next_check_at: str | None
     waiting_reason: str | None
     pending_question: str | None
+    manual_reason_code: str | None
     terminal_reason: str | None
     error: str | None
     audit_events: Annotated[list[dict[str, Any]], append_items]

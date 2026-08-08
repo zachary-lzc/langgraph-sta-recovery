@@ -90,6 +90,7 @@ def request_manual_intervention(
             "kind": "manual_intervention",
             "exception_id": state.get("exception_id"),
             "stage": state.get("workflow_stage"),
+            "reason_code": state.get("manual_reason_code"),
             "question": state.get("pending_question") or state.get("error"),
             "error": state.get("error"),
             "instructions": (
@@ -100,13 +101,25 @@ def request_manual_intervention(
     )
     action = decision.get("action")
     if action == "retry_after_correction":
+        previous_status = state.get("warehouse_operation_status")
+        confirmed_status = decision.get("warehouse_operation_status")
         update = {
             "workflow_stage": WorkflowStage.INVESTIGATION.value,
             "pending_question": None,
+            "manual_reason_code": None,
             "error": None,
-            "audit_events": [{"event": "manual_retry_requested", "details": {}}],
+            "audit_events": [
+                {
+                    "event": "manual_retry_requested",
+                    "details": {
+                        "action": "retry_after_correction",
+                        "operator": state.get("submitted_by"),
+                        "previous_warehouse_operation_status": previous_status,
+                        "confirmed_warehouse_operation_status": confirmed_status,
+                    },
+                }
+            ],
         }
-        confirmed_status = decision.get("warehouse_operation_status")
         if confirmed_status is not None:
             status = WarehouseOperationStatus(str(confirmed_status))
             update["warehouse_operation_status"] = status.value
@@ -116,7 +129,20 @@ def request_manual_intervention(
         )
     if action == "terminate":
         return Command(
-            update={"audit_events": [{"event": "manual_termination_requested", "details": {}}]},
+            update={
+                "audit_events": [
+                    {
+                        "event": "manual_termination_requested",
+                        "details": {
+                            "action": "terminate",
+                            "operator": state.get("submitted_by"),
+                            "warehouse_operation_status": state.get(
+                                "warehouse_operation_status"
+                            ),
+                        },
+                    }
+                ]
+            },
             goto="cancel_recovery",
         )
     raise ValueError("manual action must be retry_after_correction or terminate")

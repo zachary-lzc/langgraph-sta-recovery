@@ -7,6 +7,7 @@ from langgraph.types import Command
 from langgraph_sta_recovery.adapters.lingxing import LingxingGatewayError
 from langgraph_sta_recovery.adapters.mysql import RepositoryError
 from langgraph_sta_recovery.schemas import (
+    ManualReasonCode,
     NewStaContext,
     RepairMode,
     RepairSnapshot,
@@ -75,6 +76,8 @@ def validate_request(state: StaRecoveryState) -> dict[str, Any]:
         missing.append("target_skus")
     valid = not missing and state.get("old_sta_name") != state.get("new_sta_name")
     error = None
+    manual_reason_code = None
+    pending_question = None
     if missing:
         error = f"Missing required fields: {', '.join(missing)}"
     elif state.get("old_sta_name") == state.get("new_sta_name"):
@@ -82,12 +85,21 @@ def validate_request(state: StaRecoveryState) -> dict[str, Any]:
     elif operation_status is WarehouseOperationStatus.UNKNOWN:
         valid = False
         error = "Warehouse operation status must be confirmed before recovery"
+        manual_reason_code = (
+            ManualReasonCode.WAREHOUSE_STATUS_CONFIRMATION_REQUIRED.value
+        )
+        pending_question = (
+            "仓库作业状态尚未确认。请确认仓库是否已经完成作业，"
+            "以便复用现有拣货和装箱数据。"
+        )
     elif mode is RepairMode.FULL_STA_MIGRATION and state.get("target_skus"):
         valid = False
         error = "Full STA migration must not include target SKUs"
     return {
         "request_valid": valid,
         "error": error,
+        "manual_reason_code": manual_reason_code,
+        "pending_question": pending_question,
         "audit_events": _audit("request_validated", valid=valid, error=error),
     }
 

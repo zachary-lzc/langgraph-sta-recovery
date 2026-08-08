@@ -115,11 +115,80 @@ def test_unknown_warehouse_status_pauses_before_external_reads(
 
     interrupt_value = paused["__interrupt__"][0].value
     assert interrupt_value["kind"] == "manual_intervention"
-    assert "must be confirmed" in interrupt_value["question"]
+    assert "确认仓库是否已经完成作业" in interrupt_value["question"]
     assert fakes.query.old_sta_calls == 0
     assert fakes.query.snapshot_calls == 0
     assert fakes.lingxing.find_calls == 0
     assert fakes.repair.calls == []
+
+
+def test_unknown_warehouse_status_interrupt_has_stable_reason_code(
+    fakes,
+    valid_input,
+    config,
+) -> None:
+    graph = build_graph(services=fakes.services)
+
+    paused = graph.invoke(
+        {
+            **valid_input,
+            "repair_mode": RepairMode.FULL_STA_MIGRATION.value,
+            "target_skus": [],
+            "warehouse_operation_status": WarehouseOperationStatus.UNKNOWN.value,
+        },
+        config=config,
+    )
+
+    payload = paused["__interrupt__"][0].value
+    assert payload["kind"] == "manual_intervention"
+    assert payload["reason_code"] == (
+        "warehouse_operation_status_confirmation_required"
+    )
+    assert "复用现有拣货和装箱数据" in payload["question"]
+
+
+def test_manual_completed_confirmation_is_audited_and_reaches_approval(
+    fakes,
+    valid_input,
+    config,
+) -> None:
+    fakes.query.snapshot = fakes.query.snapshot.model_copy(
+        update={"target_products": (), "target_details": (), "empty_box_ids": ()}
+    )
+    graph = build_graph(services=fakes.services)
+    graph.invoke(
+        {
+            **valid_input,
+            "repair_mode": RepairMode.FULL_STA_MIGRATION.value,
+            "target_skus": [],
+            "warehouse_operation_status": WarehouseOperationStatus.UNKNOWN.value,
+        },
+        config=config,
+    )
+
+    paused = graph.invoke(
+        Command(
+            resume={
+                "action": "retry_after_correction",
+                "warehouse_operation_status": WarehouseOperationStatus.COMPLETED.value,
+            }
+        ),
+        config=config,
+    )
+
+    assert paused["__interrupt__"][0].value["kind"] == "approval"
+    assert paused["warehouse_operation_status"] == "completed"
+    event = next(
+        item
+        for item in paused["audit_events"]
+        if item["event"] == "manual_retry_requested"
+    )
+    assert event["details"] == {
+        "action": "retry_after_correction",
+        "operator": valid_input["submitted_by"],
+        "previous_warehouse_operation_status": "unknown",
+        "confirmed_warehouse_operation_status": "completed",
+    }
 
 
 def test_unknown_warehouse_status_can_resume_after_operator_confirms_completed(

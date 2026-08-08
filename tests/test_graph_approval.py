@@ -1,3 +1,4 @@
+import pytest
 from langgraph.types import Command
 
 import langgraph_sta_recovery.nodes.planning as planning_module
@@ -171,6 +172,7 @@ def test_manual_completed_confirmation_is_audited_and_reaches_approval(
             resume={
                 "action": "retry_after_correction",
                 "warehouse_operation_status": WarehouseOperationStatus.COMPLETED.value,
+                "operator": "warehouse-reviewer",
             }
         ),
         config=config,
@@ -185,7 +187,7 @@ def test_manual_completed_confirmation_is_audited_and_reaches_approval(
     )
     assert event["details"] == {
         "action": "retry_after_correction",
-        "operator": valid_input["submitted_by"],
+        "operator": "warehouse-reviewer",
         "previous_warehouse_operation_status": "unknown",
         "confirmed_warehouse_operation_status": "completed",
     }
@@ -210,6 +212,7 @@ def test_unknown_warehouse_status_can_resume_after_operator_confirms_completed(
             resume={
                 "action": "retry_after_correction",
                 "warehouse_operation_status": WarehouseOperationStatus.COMPLETED.value,
+                "operator": "warehouse-reviewer",
             }
         ),
         config=config,
@@ -219,6 +222,62 @@ def test_unknown_warehouse_status_can_resume_after_operator_confirms_completed(
     assert fakes.query.old_sta_calls == 1
     assert fakes.lingxing.find_calls == 1
     assert fakes.query.snapshot_calls == 1
+
+
+def test_warehouse_confirmation_retry_requires_status(
+    fakes,
+    valid_input,
+    config,
+) -> None:
+    graph = build_graph(services=fakes.services)
+    graph.invoke(
+        {
+            **valid_input,
+            "warehouse_operation_status": WarehouseOperationStatus.UNKNOWN.value,
+        },
+        config=config,
+    )
+
+    with pytest.raises(ValueError, match="warehouse_operation_status is required"):
+        graph.invoke(
+            Command(
+                resume={
+                    "action": "retry_after_correction",
+                    "operator": "warehouse-reviewer",
+                }
+            ),
+            config=config,
+        )
+
+
+def test_generic_manual_intervention_rejects_warehouse_status_correction(
+    monkeypatch,
+    fakes,
+    valid_input,
+    config,
+) -> None:
+    def fail_preview(plan):
+        raise ValueError("preview unavailable")
+
+    monkeypatch.setattr(planning_module, "build_sql_preview", fail_preview)
+    graph = build_graph(services=fakes.services)
+    paused = graph.invoke(valid_input, config=config)
+    assert paused["__interrupt__"][0].value["reason_code"] is None
+
+    with pytest.raises(
+        ValueError,
+        match="warehouse_operation_status is only accepted",
+    ):
+        graph.invoke(
+            Command(
+                resume={
+                    "action": "retry_after_correction",
+                    "warehouse_operation_status": WarehouseOperationStatus.COMPLETED.value,
+                    "operator": "warehouse-reviewer",
+                }
+            ),
+            config=config,
+        )
 
 
 def test_rejected_plan_never_writes(fakes, valid_input, config) -> None:

@@ -9,6 +9,7 @@ from langgraph.types import Command
 from langgraph_sta_recovery.graph import build_graph
 from langgraph_sta_recovery.ports import PlanExplainer
 from langgraph_sta_recovery.schemas import (
+    ManualReasonCode,
     ProgressStatus,
     WarehouseOperationStatus,
     WorkflowStage,
@@ -24,6 +25,10 @@ from langgraph_sta_recovery.simulation.store import SimulationCaseStore
 
 
 class SimulationLoopLimitError(RuntimeError):
+    pass
+
+
+class SimulationResumeError(RuntimeError):
     pass
 
 
@@ -207,11 +212,12 @@ class SimulationRunner:
         warehouse_operation_status: WarehouseOperationStatus | None = None,
         progress_callback: Callable[[GraphProgressEvent], None] | None = None,
     ) -> SimulationRunResult:
-        payload: dict[str, Any] = {"action": action}
+        graph = self._require_warehouse_confirmation_interrupt(thread_id)
+        payload: dict[str, Any] = {"action": action, "operator": self.operator}
         if warehouse_operation_status is not None:
             payload["warehouse_operation_status"] = warehouse_operation_status.value
         result = self._invoke_streaming(
-            self._graph(thread_id),
+            graph,
             Command(resume=payload),
             config=self._config(thread_id),
             progress_callback=progress_callback,
@@ -221,6 +227,27 @@ class SimulationRunner:
             result,
             progress_callback=progress_callback,
         )
+
+    def _require_warehouse_confirmation_interrupt(self, thread_id: str):
+        self.store.load(thread_id)
+        graph = self._graph(thread_id)
+        snapshot = _state_snapshot_result(graph.get_state(self._config(thread_id)))
+        kind, payload = _interrupt_details(snapshot)
+        if kind != "manual_intervention":
+            raise SimulationResumeError(
+                "Cannot resume warehouse confirmation: expected manual_intervention "
+                f"interrupt, found {kind or 'none'}"
+            )
+        expected_reason = (
+            ManualReasonCode.WAREHOUSE_STATUS_CONFIRMATION_REQUIRED.value
+        )
+        actual_reason = (payload or {}).get("reason_code")
+        if actual_reason != expected_reason:
+            raise SimulationResumeError(
+                "Cannot resume warehouse confirmation: expected reason code "
+                f"{expected_reason}, found {actual_reason or 'none'}"
+            )
+        return graph
 
     def inspect(self, thread_id: str) -> SimulationRunResult:
         snapshot = self._graph(thread_id).get_state(self._config(thread_id))

@@ -258,8 +258,11 @@ uv run sta-recovery start \
 uv run sta-recovery resume \
   --thread-id EX-20260806-001 \
   --action retry_after_correction \
+  --resumed-by lizhichao \
   --warehouse-operation-status completed
 ```
+
+`--resumed-by` 是本次人工决定的实际操作人，会独立写入审计记录，不能用最初创建案件的 `submitted_by` 代替。
 
 无 SKU 变化的整体迁移不传 `--target-sku`，并显式指定：
 

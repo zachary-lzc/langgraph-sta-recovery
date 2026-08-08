@@ -6,6 +6,7 @@ from langgraph.types import Command, interrupt
 
 from langgraph_sta_recovery.schemas import (
     ApprovalStatus,
+    ManualReasonCode,
     WarehouseOperationStatus,
     WorkflowStage,
 )
@@ -101,8 +102,22 @@ def request_manual_intervention(
     )
     action = decision.get("action")
     if action == "retry_after_correction":
+        operator = str(decision.get("operator") or "").strip()
+        if not operator:
+            raise ValueError("operator is required for manual retry")
         previous_status = state.get("warehouse_operation_status")
         confirmed_status = decision.get("warehouse_operation_status")
+        warehouse_confirmation = state.get("manual_reason_code") == (
+            ManualReasonCode.WAREHOUSE_STATUS_CONFIRMATION_REQUIRED.value
+        )
+        if warehouse_confirmation and confirmed_status is None:
+            raise ValueError(
+                "warehouse_operation_status is required for warehouse confirmation"
+            )
+        if not warehouse_confirmation and confirmed_status is not None:
+            raise ValueError(
+                "warehouse_operation_status is only accepted for warehouse confirmation"
+            )
         update = {
             "workflow_stage": WorkflowStage.INVESTIGATION.value,
             "pending_question": None,
@@ -113,7 +128,7 @@ def request_manual_intervention(
                     "event": "manual_retry_requested",
                     "details": {
                         "action": "retry_after_correction",
-                        "operator": state.get("submitted_by"),
+                        "operator": operator,
                         "previous_warehouse_operation_status": previous_status,
                         "confirmed_warehouse_operation_status": confirmed_status,
                     },
@@ -122,20 +137,30 @@ def request_manual_intervention(
         }
         if confirmed_status is not None:
             status = WarehouseOperationStatus(str(confirmed_status))
+            if status is WarehouseOperationStatus.UNKNOWN:
+                raise ValueError(
+                    "warehouse confirmation must be completed or not_started"
+                )
             update["warehouse_operation_status"] = status.value
         return Command(
             update=update,
             goto="collect_repair_evidence" if state.get("new_sta") else "validate_request",
         )
     if action == "terminate":
+        operator = str(decision.get("operator") or "").strip()
+        if not operator:
+            raise ValueError("operator is required for manual termination")
         return Command(
             update={
+                "pending_question": None,
+                "manual_reason_code": None,
+                "error": None,
                 "audit_events": [
                     {
                         "event": "manual_termination_requested",
                         "details": {
                             "action": "terminate",
-                            "operator": state.get("submitted_by"),
+                            "operator": operator,
                             "warehouse_operation_status": state.get(
                                 "warehouse_operation_status"
                             ),

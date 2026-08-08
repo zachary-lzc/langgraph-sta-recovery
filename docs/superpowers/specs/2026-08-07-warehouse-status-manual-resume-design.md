@@ -57,7 +57,8 @@ normalize_request
 ```text
 Command(resume={
   "action": "retry_after_correction",
-  "warehouse_operation_status": "completed"
+  "warehouse_operation_status": "completed",
+  "operator": "warehouse-reviewer"
 })
 → request_manual_intervention 恢复
 → validate_request
@@ -74,7 +75,8 @@ Command(resume={
 ```text
 Command(resume={
   "action": "retry_after_correction",
-  "warehouse_operation_status": "not_started"
+  "warehouse_operation_status": "not_started",
+  "operator": "warehouse-reviewer"
 })
 → validate_request
 → cancel_recovery
@@ -83,7 +85,10 @@ Command(resume={
 人工选择 `cancel`：
 
 ```text
-Command(resume={"action": "terminate"})
+Command(resume={
+  "action": "terminate",
+  "operator": "warehouse-reviewer"
+})
 → cancel_recovery
 ```
 
@@ -106,6 +111,7 @@ State 中不保留伪造值。只有操作人员确认 `completed` 后，`wareho
 新增显式的人工恢复入口，职责仅为：
 
 - 接收 `thread_id`、人工动作和可选仓库状态；
+- 验证模拟案件、checkpoint、当前 interrupt 类型和人工介入原因码；
 - 构造 `Command(resume=...)`；
 - 复用现有流式执行和进度回调；
 - 返回新的 `SimulationRunResult`。
@@ -137,6 +143,8 @@ Runner 不自行判断业务资格，业务规则仍由 Graph Node 决定。
 ## 错误处理
 
 - checkpoint 中不存在目标线程：返回案件恢复失败，不创建替代线程。
+- 当前不是仓库状态确认 interrupt：拒绝仓库状态恢复并保留原 interrupt。
+- 人工恢复未提供当前操作人：拒绝恢复，避免错误审计归属。
 - 人工状态不是枚举值：拒绝恢复，保留当前 interrupt。
 - 恢复后新旧 STA 查询失败：进入已有的通用人工处理流程。
 - 状态确认后仍不满足资格：由已有资格校验节点拦截。

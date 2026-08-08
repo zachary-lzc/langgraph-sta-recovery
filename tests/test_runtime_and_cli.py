@@ -3,6 +3,7 @@ from pathlib import Path
 import pytest
 from typer.testing import CliRunner
 
+from langgraph_sta_recovery import cli as cli_module
 from langgraph_sta_recovery.cli import app, ensure_resume_is_safe
 from langgraph_sta_recovery.config import RuntimeSettings
 from langgraph_sta_recovery.graph import build_graph
@@ -50,6 +51,25 @@ def test_non_approval_resume_does_not_require_database_write_guard(tmp_path: Pat
     ensure_resume_is_safe(settings, action="reject", confirm_live_write=False)
 
 
+def test_manual_resume_requires_current_operator() -> None:
+    with pytest.raises(ValueError, match="--resumed-by"):
+        cli_module.ensure_manual_resume_has_operator(
+            action="retry_after_correction",
+            resumed_by=None,
+        )
+    with pytest.raises(ValueError, match="--resumed-by"):
+        cli_module.ensure_manual_resume_has_operator(
+            action="terminate",
+            resumed_by="",
+        )
+
+    cli_module.ensure_manual_resume_has_operator(
+        action="retry_after_correction",
+        resumed_by="warehouse-reviewer",
+    )
+    cli_module.ensure_manual_resume_has_operator(action="check", resumed_by=None)
+
+
 def test_cli_help_never_requires_dotenv() -> None:
     result = CliRunner().invoke(app, ["--help"])
 
@@ -73,6 +93,7 @@ def test_resume_cli_accepts_corrected_warehouse_operation_status_without_dotenv(
 
     assert result.exit_code == 0
     assert "Corrected warehouse" in result.stdout
+    assert "--resumed-by" in result.stdout
 
 
 def test_cli_inspect_reads_simulated_checkpoint_without_dotenv(

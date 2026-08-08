@@ -13,7 +13,10 @@ from langgraph_sta_recovery.simulation.models import (
     SimulationProfile,
 )
 from langgraph_sta_recovery.simulation.runner import SimulationRunner
-from langgraph_sta_recovery.simulation.store import SimulationCaseStore
+from langgraph_sta_recovery.simulation.store import (
+    SimulationCaseNotFoundError,
+    SimulationCaseStore,
+)
 
 
 class FakeExplainer:
@@ -148,6 +151,12 @@ def test_runner_resumes_unknown_full_migration_after_completed_confirmation(
     assert resumed.state["warehouse_operation_status"] == "completed"
     assert resumed.state["repair_plan"]["repair_mode"] == "full_sta_migration"
     assert resumed.state["repair_plan"]["delete_product_ids"] == []
+    event = next(
+        item
+        for item in resumed.state["audit_events"]
+        if item["event"] == "manual_retry_requested"
+    )
+    assert event["details"]["operator"] == "tester"
 
 
 def test_runner_cancels_unknown_case_after_not_started_confirmation(
@@ -170,6 +179,83 @@ def test_runner_cancels_unknown_case_after_not_started_confirmation(
     assert result.interrupt_kind is None
     assert world.repair_executions == {}
     assert world.published_messages == []
+
+
+def test_runner_rejects_manual_resume_for_missing_thread(tmp_path: Path) -> None:
+    runner = make_runner(tmp_path)
+
+    with pytest.raises(SimulationCaseNotFoundError):
+        runner.resume_manual_intervention(
+            thread_id="SIM-MISSING",
+            action="retry_after_correction",
+            warehouse_operation_status=WarehouseOperationStatus.COMPLETED,
+        )
+
+    assert not runner.store.case_path("SIM-MISSING").exists()
+
+
+def test_runner_rejects_manual_resume_when_current_interrupt_is_approval(
+    tmp_path: Path,
+) -> None:
+    runner = make_runner(tmp_path)
+    runner.start(case_input=unknown_full_case(), thread_id="SIM-WRONG-INTERRUPT")
+    runner.resume_manual_intervention(
+        thread_id="SIM-WRONG-INTERRUPT",
+        action="retry_after_correction",
+        warehouse_operation_status=WarehouseOperationStatus.COMPLETED,
+    )
+
+    with pytest.raises(RuntimeError, match="expected manual_intervention"):
+        runner.resume_manual_intervention(
+            thread_id="SIM-WRONG-INTERRUPT",
+            action="retry_after_correction",
+            warehouse_operation_status=WarehouseOperationStatus.COMPLETED,
+        )
+
+    assert runner.inspect("SIM-WRONG-INTERRUPT").interrupt_kind == "approval"
+
+
+def test_runner_rejects_warehouse_confirmation_for_generic_manual_interrupt(
+    tmp_path: Path,
+) -> None:
+    runner = make_runner(tmp_path)
+    runner.start(
+        case_input=case(SimulationProfile.DELIVERY_FAILURE),
+        thread_id="SIM-GENERIC-MANUAL-REJECT",
+    )
+    paused = runner.resume_approval(
+        thread_id="SIM-GENERIC-MANUAL-REJECT",
+        action="approve",
+        approved_by="tester",
+    )
+    assert paused.interrupt_kind == "manual_intervention"
+    assert paused.interrupt_payload["reason_code"] is None
+
+    with pytest.raises(RuntimeError, match="expected reason code"):
+        runner.resume_manual_intervention(
+            thread_id="SIM-GENERIC-MANUAL-REJECT",
+            action="retry_after_correction",
+            warehouse_operation_status=WarehouseOperationStatus.COMPLETED,
+        )
+
+    inspected = runner.inspect("SIM-GENERIC-MANUAL-REJECT")
+    assert inspected.interrupt_kind == "manual_intervention"
+    assert inspected.state["warehouse_operation_status"] == "completed"
+
+
+def test_runner_clears_manual_prompt_state_after_termination(tmp_path: Path) -> None:
+    runner = make_runner(tmp_path)
+    runner.start(case_input=unknown_full_case(), thread_id="SIM-MANUAL-TERMINATE")
+
+    result = runner.resume_manual_intervention(
+        thread_id="SIM-MANUAL-TERMINATE",
+        action="terminate",
+    )
+
+    assert result.workflow_stage == "cancelled"
+    assert result.state["manual_reason_code"] is None
+    assert result.state["pending_question"] is None
+    assert result.state["error"] is None
 
 
 def test_full_sta_migration_completes_without_deleting_warehouse_data(tmp_path: Path) -> None:

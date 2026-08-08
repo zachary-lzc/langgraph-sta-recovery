@@ -52,6 +52,18 @@ def ensure_resume_is_safe(
         raise ValueError("--confirm-live-write is required for approval")
 
 
+def ensure_manual_resume_has_operator(*, action: str, resumed_by: str | None) -> None:
+    """Require the authenticated actor for auditable manual decisions."""
+
+    if action not in {
+        ResumeAction.RETRY_AFTER_CORRECTION.value,
+        ResumeAction.TERMINATE.value,
+    }:
+        return
+    if not str(resumed_by or "").strip():
+        raise ValueError("--resumed-by is required for manual intervention actions")
+
+
 def _json_default(value: Any) -> Any:
     if hasattr(value, "model_dump"):
         return value.model_dump(mode="json")
@@ -119,6 +131,10 @@ def resume(
         WarehouseOperationStatus | None,
         typer.Option(help="Corrected warehouse status for a manual-intervention retry."),
     ] = None,
+    resumed_by: Annotated[
+        str | None,
+        typer.Option(help="Authenticated operator making a manual-intervention decision."),
+    ] = None,
     confirm_live_write: Annotated[bool, typer.Option("--confirm-live-write")] = False,
 ) -> None:
     """Resume an approval, wait, or manual-intervention interrupt."""
@@ -130,6 +146,10 @@ def resume(
             action=action.value,
             confirm_live_write=confirm_live_write,
         )
+        ensure_manual_resume_has_operator(
+            action=action.value,
+            resumed_by=resumed_by,
+        )
     except ValueError as exc:
         raise typer.BadParameter(str(exc)) from exc
     payload: dict[str, Any] = {"action": action.value, "comment": comment}
@@ -137,6 +157,8 @@ def resume(
         payload["approved_by"] = approved_by
     if warehouse_operation_status:
         payload["warehouse_operation_status"] = warehouse_operation_status.value
+    if resumed_by:
+        payload["operator"] = resumed_by.strip()
     with (
         open_runtime_resources(settings) as resources,
         open_sqlite_checkpointer(settings.checkpoint_db_path) as checkpointer,

@@ -525,3 +525,33 @@ git status --short
 git add README.md docs/superpowers/plans/2026-08-08-warehouse-status-manual-resume.md
 git commit -m "docs: explain warehouse status confirmation"
 ```
+
+### 任务 5：处理完成前代码审查反馈
+
+**文件：**
+- 修改：`src/langgraph_sta_recovery/simulation/runner.py`
+- 修改：`src/langgraph_sta_recovery/nodes/approval.py`
+- 修改：`src/langgraph_sta_recovery/cli.py`
+- 修改：`tests/test_simulation_runner.py`
+- 修改：`tests/test_graph_approval.py`
+- 修改：`tests/test_runtime_and_cli.py`
+
+- [x] **步骤 1：拒绝不存在案件或错误 interrupt 的人工恢复**
+
+恢复前验证模拟案件、checkpoint、`manual_intervention` 类型和仓库确认原因码，防止创建幽灵 checkpoint 或把审批 interrupt 当成人工确认恢复。
+
+- [x] **步骤 2：在 Graph 层绑定仓库状态和原因码**
+
+仓库确认原因下的重试必须提供 `completed/not_started`；其他 manual 原因不得携带 `warehouse_operation_status`。
+
+- [x] **步骤 3：记录本次恢复操作人**
+
+Runner 使用当前 `operator`，真实 CLI 使用必填的 `--resumed-by`，Graph 审计不再沿用初始 `submitted_by`。
+
+- [x] **步骤 4：清理终止案件的人工提示状态**
+
+`terminate` 后清空 `manual_reason_code`、`pending_question` 和 `error`，人工决定保留在审计事件中。
+
+- [x] **步骤 5：运行审查回归**
+
+运行 Graph、Runner、Console 和 CLI 定向测试，预期全部通过；随后重新运行全量测试、Ruff 和 `git diff --check`。

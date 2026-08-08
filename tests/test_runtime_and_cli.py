@@ -96,6 +96,36 @@ def test_resume_cli_accepts_corrected_warehouse_operation_status_without_dotenv(
     assert "--resumed-by" in result.stdout
 
 
+def test_resume_cli_rejects_missing_checkpoint_before_external_resources(
+    tmp_path: Path,
+    monkeypatch,
+) -> None:
+    settings = RuntimeSettings(_env_file=None, **settings_values(tmp_path))
+    monkeypatch.setattr(cli_module, "load_runtime_settings", lambda: settings)
+
+    def fail_external_resources(_settings):
+        raise AssertionError("external resources must not open for a missing checkpoint")
+
+    monkeypatch.setattr(cli_module, "open_runtime_resources", fail_external_resources)
+
+    result = CliRunner().invoke(
+        app,
+        [
+            "resume",
+            "--thread-id",
+            "MISSING-THREAD",
+            "--action",
+            "retry_after_correction",
+            "--resumed-by",
+            "warehouse-reviewer",
+        ],
+    )
+
+    assert result.exit_code != 0
+    assert "No checkpoint found for thread_id=MISSING-THREAD" in result.output
+    assert "external resources must not open" not in result.output
+
+
 def test_cli_inspect_reads_simulated_checkpoint_without_dotenv(
     tmp_path: Path,
     fakes,

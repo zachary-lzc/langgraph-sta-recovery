@@ -159,13 +159,13 @@ def resume(
         payload["warehouse_operation_status"] = warehouse_operation_status.value
     if resumed_by:
         payload["operator"] = resumed_by.strip()
-    with (
-        open_runtime_resources(settings) as resources,
-        open_sqlite_checkpointer(settings.checkpoint_db_path) as checkpointer,
-    ):
-        graph = build_graph(services=resources.services, checkpointer=checkpointer)
-        result = graph.invoke(Command(resume=payload), config=_config(thread_id))
-        _print_result(result)
+    with open_sqlite_checkpointer(settings.checkpoint_db_path) as checkpointer:
+        if checkpointer.get_tuple(_config(thread_id)) is None:
+            raise typer.BadParameter(f"No checkpoint found for thread_id={thread_id}")
+        with open_runtime_resources(settings) as resources:
+            graph = build_graph(services=resources.services, checkpointer=checkpointer)
+            result = graph.invoke(Command(resume=payload), config=_config(thread_id))
+            _print_result(result)
 
 
 @app.command()

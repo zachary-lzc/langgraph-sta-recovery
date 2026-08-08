@@ -555,3 +555,7 @@ Runner 使用当前 `operator`，真实 CLI 使用必填的 `--resumed-by`，Gra
 - [x] **步骤 5：运行审查回归**
 
 运行 Graph、Runner、Console 和 CLI 定向测试，预期全部通过；随后重新运行全量测试、Ruff 和 `git diff --check`。
+
+- [x] **步骤 6：真实 CLI 在打开外部资源前验证 checkpoint**
+
+`sta-recovery resume` 先打开本地 SQLite checkpointer 并验证 `thread_id`；不存在时返回参数错误，不创建幽灵 checkpoint，也不打开 MySQL、领星或 Pulsar 资源。

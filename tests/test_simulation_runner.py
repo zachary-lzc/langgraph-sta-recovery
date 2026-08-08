@@ -42,6 +42,17 @@ def case(profile: SimulationProfile = SimulationProfile.SUCCESS) -> ConfirmedSim
     )
 
 
+def unknown_full_case() -> ConfirmedSimulationInput:
+    return ConfirmedSimulationInput(
+        old_sta_name="OLD",
+        new_sta_name="NEW",
+        target_skus=(),
+        reason="创建失败，复用仓库作业结果",
+        repair_mode=RepairMode.FULL_STA_MIGRATION,
+        warehouse_operation_status=WarehouseOperationStatus.UNKNOWN,
+    )
+
+
 def test_runner_pauses_for_real_approval_then_completes(tmp_path: Path) -> None:
     runner = make_runner(tmp_path)
 
@@ -115,6 +126,50 @@ def test_progress_callback_failure_does_not_stop_graph(tmp_path: Path) -> None:
     assert result.interrupt_kind == "approval"
     assert runner.progress_errors
     assert runner.progress_errors[0].startswith("normalize_request: cannot render")
+
+
+def test_runner_resumes_unknown_full_migration_after_completed_confirmation(
+    tmp_path: Path,
+) -> None:
+    runner = make_runner(tmp_path)
+    started = runner.start(
+        case_input=unknown_full_case(),
+        thread_id="SIM-MANUAL-COMPLETED",
+    )
+
+    resumed = runner.resume_manual_intervention(
+        thread_id="SIM-MANUAL-COMPLETED",
+        action="retry_after_correction",
+        warehouse_operation_status=WarehouseOperationStatus.COMPLETED,
+    )
+
+    assert started.interrupt_kind == "manual_intervention"
+    assert resumed.interrupt_kind == "approval"
+    assert resumed.state["warehouse_operation_status"] == "completed"
+    assert resumed.state["repair_plan"]["repair_mode"] == "full_sta_migration"
+    assert resumed.state["repair_plan"]["delete_product_ids"] == []
+
+
+def test_runner_cancels_unknown_case_after_not_started_confirmation(
+    tmp_path: Path,
+) -> None:
+    runner = make_runner(tmp_path)
+    runner.start(
+        case_input=unknown_full_case(),
+        thread_id="SIM-MANUAL-NOT-STARTED",
+    )
+
+    result = runner.resume_manual_intervention(
+        thread_id="SIM-MANUAL-NOT-STARTED",
+        action="retry_after_correction",
+        warehouse_operation_status=WarehouseOperationStatus.NOT_STARTED,
+    )
+
+    world = runner.store.load("SIM-MANUAL-NOT-STARTED")
+    assert result.workflow_stage == "cancelled"
+    assert result.interrupt_kind is None
+    assert world.repair_executions == {}
+    assert world.published_messages == []
 
 
 def test_full_sta_migration_completes_without_deleting_warehouse_data(tmp_path: Path) -> None:

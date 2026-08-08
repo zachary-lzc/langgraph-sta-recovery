@@ -8,7 +8,11 @@ from langgraph.types import Command
 
 from langgraph_sta_recovery.graph import build_graph
 from langgraph_sta_recovery.ports import PlanExplainer
-from langgraph_sta_recovery.schemas import ProgressStatus, WorkflowStage
+from langgraph_sta_recovery.schemas import (
+    ProgressStatus,
+    WarehouseOperationStatus,
+    WorkflowStage,
+)
 from langgraph_sta_recovery.simulation.adapters import build_simulation_services
 from langgraph_sta_recovery.simulation.factory import build_simulation_world
 from langgraph_sta_recovery.simulation.models import (
@@ -194,6 +198,29 @@ class SimulationRunner:
             progress_callback=progress_callback,
         )
         return self._auto_drive(thread_id, result, progress_callback=progress_callback)
+
+    def resume_manual_intervention(
+        self,
+        *,
+        thread_id: str,
+        action: str,
+        warehouse_operation_status: WarehouseOperationStatus | None = None,
+        progress_callback: Callable[[GraphProgressEvent], None] | None = None,
+    ) -> SimulationRunResult:
+        payload: dict[str, Any] = {"action": action}
+        if warehouse_operation_status is not None:
+            payload["warehouse_operation_status"] = warehouse_operation_status.value
+        result = self._invoke_streaming(
+            self._graph(thread_id),
+            Command(resume=payload),
+            config=self._config(thread_id),
+            progress_callback=progress_callback,
+        )
+        return self._auto_drive(
+            thread_id,
+            result,
+            progress_callback=progress_callback,
+        )
 
     def inspect(self, thread_id: str) -> SimulationRunResult:
         snapshot = self._graph(thread_id).get_state(self._config(thread_id))

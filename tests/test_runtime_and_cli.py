@@ -79,6 +79,7 @@ def test_cli_help_never_requires_dotenv() -> None:
     assert "inspect" in result.stdout
     assert "db-init" in result.stdout
     assert "demo" in result.stdout
+    assert "serve" in result.stdout
 
 
 def test_demo_help_registers_long_running_console_without_dotenv() -> None:

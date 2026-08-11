@@ -218,5 +218,20 @@ def db_init(
     typer.echo("Initialized langgraph_sta_recovery_execution.")
 
 
+@app.command()
+def serve() -> None:
+    """Run the persistent HTTP service used by Feishu and other channels."""
+
+    import uvicorn
+
+    settings = load_runtime_settings()
+    uvicorn.run(
+        "langgraph_sta_recovery.api:app",
+        host=settings.api_host,
+        port=settings.api_port,
+        reload=False,
+    )
+
+
 if __name__ == "__main__":
     app()

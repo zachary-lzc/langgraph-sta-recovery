@@ -1,12 +1,14 @@
 """Factories for real runtime adapters and the durable SQLite checkpointer."""
 
 import sqlite3
+import threading
 from collections.abc import Iterator
 from contextlib import contextmanager
 from dataclasses import dataclass
 from pathlib import Path
 
 from langgraph.checkpoint.sqlite import SqliteSaver
+from langgraph.types import Command
 
 from langgraph_sta_recovery.adapters.lingxing import LingxingGatewayClient
 from langgraph_sta_recovery.adapters.mysql import SqlAlchemyStaRepository
@@ -14,6 +16,54 @@ from langgraph_sta_recovery.adapters.pulsar import PulsarEventPublisher
 from langgraph_sta_recovery.config import RuntimeSettings
 from langgraph_sta_recovery.model import build_plan_explainer
 from langgraph_sta_recovery.services import RecoveryServices
+
+
+class PersistentGraphRuntime:
+    """Thread-safe start, resume, and inspect operations for one compiled graph."""
+
+    def __init__(self, graph, checkpointer: SqliteSaver) -> None:
+        self._graph = graph
+        self._checkpointer = checkpointer
+        self._locks: dict[str, threading.Lock] = {}
+        self._locks_guard = threading.Lock()
+
+    def start(self, thread_id: str, initial_state: dict) -> dict:
+        with self._thread_lock(thread_id):
+            if self.exists(thread_id):
+                raise ValueError(f"checkpoint already exists for thread_id={thread_id}")
+            return self._graph.invoke(initial_state, config=self._config(thread_id))
+
+    def resume(self, thread_id: str, payload: dict) -> dict:
+        with self._thread_lock(thread_id):
+            if not self.exists(thread_id):
+                raise LookupError(f"checkpoint not found for thread_id={thread_id}")
+            return self._graph.invoke(Command(resume=payload), config=self._config(thread_id))
+
+    def inspect(self, thread_id: str) -> dict:
+        with self._thread_lock(thread_id):
+            if not self.exists(thread_id):
+                raise LookupError(f"checkpoint not found for thread_id={thread_id}")
+            snapshot = self._graph.get_state(self._config(thread_id))
+            result = dict(snapshot.values)
+            interrupts = tuple(
+                interrupt
+                for task in snapshot.tasks
+                for interrupt in getattr(task, "interrupts", ())
+            )
+            if interrupts:
+                result["__interrupt__"] = interrupts
+            return result
+
+    def exists(self, thread_id: str) -> bool:
+        return self._checkpointer.get_tuple(self._config(thread_id)) is not None
+
+    def _thread_lock(self, thread_id: str) -> threading.Lock:
+        with self._locks_guard:
+            return self._locks.setdefault(thread_id, threading.Lock())
+
+    @staticmethod
+    def _config(thread_id: str) -> dict[str, dict[str, str]]:
+        return {"configurable": {"thread_id": thread_id}}
 
 
 @dataclass(frozen=True)

@@ -99,6 +99,37 @@ ALLOW_DATABASE_WRITES=false
 
 `.env.example` 只有占位符；项目不会提交或输出 SecretStr 的真实值。
 
+## 常驻 HTTP 服务与飞书机器人
+
+生产形态的 LangGraph 服务使用持久化 checkpoint 和独立的飞书会话映射，可以只启动一次，由 Java 飞书统一入口持续调用：
+
+```dotenv
+API_HOST=127.0.0.1
+API_PORT=8091
+CONVERSATION_DB_PATH=.data/conversations.sqlite
+ALLOW_DATABASE_WRITES=false
+```
+
+```bash
+uv run sta-recovery serve
+```
+
+本机健康检查：
+
+```bash
+curl http://127.0.0.1:8091/health
+```
+
+内部 HTTP 合同包括：
+
+- `POST /api/v1/conversations/messages`：接收飞书文本，创建或恢复当前对话。
+- `POST /api/v1/cases/{thread_id}/actions`：处理仓库状态确认、查看 SQL、批准、修改、拒绝或终止。
+- `GET /api/v1/cases/{thread_id}`：查看安全摘要，不返回完整 State、连接信息或密钥。
+
+飞书回调仍由 `yipeng-feishu-app` 的 `/api/feishu/sta-recovery` 承接。Java 服务负责飞书验签、`event_id` 幂等、异步分发和卡片呈现；Python 服务负责自然语言 intake、LangGraph checkpoint 和业务流程恢复。同一飞书用户在同一会话中的后续回答会映射到同一个 `thread_id`。
+
+当前联调必须保持 `ALLOW_DATABASE_WRITES=false`。因此可以查询真实数据、生成确定性方案和 SQL Preview，也可以点击「批准」验证交互，但安全门会明确提示未执行数据库写入。
+
 ## 交互式全流程演练（推荐先使用）
 
 演练控制台只启动一次，随后可以连续输入异常问题：

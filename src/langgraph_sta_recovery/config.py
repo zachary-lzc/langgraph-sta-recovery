@@ -37,6 +37,12 @@ class RuntimeSettings(BaseSettings):
     api_port: int = 8091
     allow_database_writes: bool = False
     live_write_allowed_thread_ids: str = ""
+    observability_enabled: bool = False
+    observability_include_payloads: bool = False
+    langfuse_public_key: SecretStr | None = None
+    langfuse_secret_key: SecretStr | None = None
+    langfuse_base_url: AnyHttpUrl = "http://127.0.0.1:3000"
+    langfuse_tracing_environment: str = "development"
 
     @property
     def live_write_allowed_threads(self) -> frozenset[str]:

@@ -11,9 +11,11 @@ requires-python = ">=3.11"
 dependencies = [
   "fastapi>=0.116",
   "httpx[socks]>=0.28",
+  "langchain>=1.0,<2",
   "langchain-openai>=0.3",
   "langgraph>=1.0",
   "langgraph-checkpoint-sqlite>=2.0",
+  "langfuse>=4.0,<5",
   "pulsar-client>=3.5",
   "pydantic>=2.10",
   "pydantic-settings>=2.7",

@@ -4,6 +4,7 @@ import pytest
 from pydantic import ValidationError
 
 from langgraph_sta_recovery.config import RuntimeSettings
+from langgraph_sta_recovery.observability.langfuse import configure_langfuse
 
 
 def valid_values() -> dict[str, object]:
@@ -34,3 +35,22 @@ def test_database_writes_are_disabled_by_default() -> None:
     settings = RuntimeSettings(_env_file=None, **valid_values())
 
     assert settings.allow_database_writes is False
+
+
+def test_observability_is_safe_and_disabled_by_default() -> None:
+    settings = RuntimeSettings(_env_file=None, **valid_values())
+
+    assert settings.observability_enabled is False
+    assert settings.observability_include_payloads is False
+
+
+def test_enabling_langfuse_requires_both_project_keys() -> None:
+    settings = RuntimeSettings(
+        _env_file=None,
+        **valid_values(),
+        observability_enabled=True,
+        langfuse_public_key="public-only",
+    )
+
+    with pytest.raises(ValueError, match="LANGFUSE_PUBLIC_KEY and LANGFUSE_SECRET_KEY"):
+        configure_langfuse(settings)

@@ -219,6 +219,12 @@ class RecoveryConversationService:
                 "warehouse_operation_status": status.value,
                 "operator": action.operator,
             }
+        elif action.action == "check":
+            if kind not in {"upload_wait", "delivery_wait"}:
+                raise ConversationConflictError(
+                    "check action does not match current interrupt"
+                )
+            resume_payload = {"action": "check"}
         elif action.action == "terminate":
             if kind != "manual_intervention":
                 raise ConversationConflictError("terminate does not match current interrupt")

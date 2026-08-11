@@ -84,9 +84,13 @@ def _content_for(
             ResponseAction(id="reject", label="拒绝", style="danger"),
         ]
     if kind == "upload_wait":
-        return "修复已进入装箱上传等待阶段。", []
+        return "修复已进入装箱上传等待阶段。", [
+            ResponseAction(id="check", label="检查进度", style="primary")
+        ]
     if kind == "delivery_wait":
-        return "装箱上传已完成，正在等待配送服务结果。", []
+        return "装箱上传已完成，正在等待配送服务结果。", [
+            ResponseAction(id="check", label="检查进度", style="primary")
+        ]
     if stage == "completed":
         return "STA 异常恢复流程已完成。", []
     if stage == "cancelled":
@@ -121,6 +125,17 @@ def _safe_summary(result: Mapping[str, Any]) -> dict[str, Any]:
             for key in ("expanded_sql", "logic_summary", "warnings", "statement_count")
             if key in preview
         }
+    for key in (
+        "upload_status",
+        "upload_message_id",
+        "matching_status",
+        "matched_box_count",
+        "expected_box_count",
+        "delivery_status",
+        "delivery_message_id",
+    ):
+        if result.get(key) is not None:
+            summary[key] = result[key]
     return summary
 
 

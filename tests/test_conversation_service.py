@@ -66,6 +66,22 @@ def approval_result(thread_id: str = "EX-1") -> dict:
     }
 
 
+def upload_wait_result(thread_id: str = "EX-1") -> dict:
+    return {
+        "exception_id": thread_id,
+        "workflow_stage": "upload_wait",
+        "upload_status": "pending",
+        "upload_message_id": "upload-1",
+        "__interrupt__": [
+            {
+                "kind": "upload_wait",
+                "exception_id": thread_id,
+                "next_check_at": "2026-08-11T10:00:00+00:00",
+            }
+        ],
+    }
+
+
 class FakeParser:
     def __init__(self, draft: IssueIntakeDraft) -> None:
         self.draft = draft
@@ -354,5 +370,24 @@ def test_action_rejects_mismatched_snapshot_binding(components) -> None:
 
     with pytest.raises(ConversationConflictError, match="snapshot"):
         service.handle_action("EX-1", invalid)
+
+    assert runtime.resumes == []
+
+
+def test_check_resumes_upload_wait(components) -> None:
+    service, runtime, _ = components
+    runtime.states["EX-1"] = upload_wait_result()
+
+    service.handle_action("EX-1", action("evt-check", "check"))
+
+    assert runtime.resumes == [("EX-1", {"action": "check"})]
+
+
+def test_check_rejects_approval_interrupt(components) -> None:
+    service, runtime, _ = components
+    runtime.states["EX-1"] = approval_result()
+
+    with pytest.raises(ConversationConflictError, match="check"):
+        service.handle_action("EX-1", action("evt-check", "check"))
 
     assert runtime.resumes == []

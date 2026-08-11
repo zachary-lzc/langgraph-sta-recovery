@@ -8,6 +8,7 @@ ConversationActionName = Literal[
     "warehouse_completed",
     "warehouse_not_started",
     "view_sql",
+    "check",
     "approve",
     "revise",
     "reject",

@@ -1,10 +1,14 @@
+from typing import get_args
+
 import pytest
 from pydantic import ValidationError
 
 from langgraph_sta_recovery.conversation.models import (
+    ConversationActionName,
     ConversationMessage,
     ConversationResponse,
 )
+from langgraph_sta_recovery.conversation.render import render_graph_result
 
 
 def test_message_requires_feishu_identity() -> None:
@@ -34,6 +38,37 @@ def test_response_serializes_actions_without_internal_state() -> None:
 
     assert response.actions[0].id == "warehouse_completed"
     assert "state" not in response.model_dump()
+
+
+def test_check_is_a_constrained_conversation_action() -> None:
+    assert "check" in get_args(ConversationActionName)
+
+
+@pytest.mark.parametrize("kind", ["upload_wait", "delivery_wait"])
+def test_wait_interrupt_renders_only_check_action(kind: str) -> None:
+    result = {
+        "exception_id": "EX-1",
+        "workflow_stage": kind,
+        "upload_status": "pending",
+        "upload_message_id": "upload-1",
+        "matching_status": "pending",
+        "matched_box_count": 2,
+        "expected_box_count": 10,
+        "delivery_status": "pending",
+        "delivery_message_id": "delivery-1",
+        "__interrupt__": [{"kind": kind, "exception_id": "EX-1"}],
+    }
+
+    response = render_graph_result(result, event_id="evt-wait")
+
+    assert [item.id for item in response.actions] == ["check"]
+    assert response.summary["upload_status"] == "pending"
+    assert response.summary["upload_message_id"] == "upload-1"
+    assert response.summary["matching_status"] == "pending"
+    assert response.summary["matched_box_count"] == 2
+    assert response.summary["expected_box_count"] == 10
+    assert response.summary["delivery_status"] == "pending"
+    assert response.summary["delivery_message_id"] == "delivery-1"
 
 
 @pytest.mark.parametrize(

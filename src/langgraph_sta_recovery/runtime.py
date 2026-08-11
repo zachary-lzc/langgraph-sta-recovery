@@ -15,35 +15,51 @@ from langgraph_sta_recovery.adapters.mysql import SqlAlchemyStaRepository
 from langgraph_sta_recovery.adapters.pulsar import PulsarEventPublisher
 from langgraph_sta_recovery.config import RuntimeSettings
 from langgraph_sta_recovery.model import build_plan_explainer
+from langgraph_sta_recovery.observability import DisabledObservability, GraphObservability
 from langgraph_sta_recovery.services import RecoveryServices
 
 
 class PersistentGraphRuntime:
     """Thread-safe start, resume, and inspect operations for one compiled graph."""
 
-    def __init__(self, graph, checkpointer: SqliteSaver) -> None:
+    def __init__(
+        self,
+        graph,
+        checkpointer: SqliteSaver,
+        *,
+        observability: GraphObservability | None = None,
+    ) -> None:
         self._graph = graph
         self._checkpointer = checkpointer
         self._locks: dict[str, threading.Lock] = {}
         self._locks_guard = threading.Lock()
+        self._observability = observability or DisabledObservability()
 
     def start(self, thread_id: str, initial_state: dict) -> dict:
         with self._thread_lock(thread_id):
             if self.exists(thread_id):
                 raise ValueError(f"checkpoint already exists for thread_id={thread_id}")
-            return self._graph.invoke(initial_state, config=self._config(thread_id))
+            with self._observability.trace_scope(thread_id, "start"):
+                return self._graph.invoke(
+                    initial_state,
+                    config=self._invocation_config(thread_id, "start"),
+                )
 
     def resume(self, thread_id: str, payload: dict) -> dict:
         with self._thread_lock(thread_id):
             if not self.exists(thread_id):
                 raise LookupError(f"checkpoint not found for thread_id={thread_id}")
-            return self._graph.invoke(Command(resume=payload), config=self._config(thread_id))
+            with self._observability.trace_scope(thread_id, "resume"):
+                return self._graph.invoke(
+                    Command(resume=payload),
+                    config=self._invocation_config(thread_id, "resume"),
+                )
 
     def inspect(self, thread_id: str) -> dict:
         with self._thread_lock(thread_id):
             if not self.exists(thread_id):
                 raise LookupError(f"checkpoint not found for thread_id={thread_id}")
-            snapshot = self._graph.get_state(self._config(thread_id))
+            snapshot = self._graph.get_state(self._checkpoint_config(thread_id))
             result = dict(snapshot.values)
             interrupts = tuple(
                 interrupt
@@ -55,15 +71,20 @@ class PersistentGraphRuntime:
             return result
 
     def exists(self, thread_id: str) -> bool:
-        return self._checkpointer.get_tuple(self._config(thread_id)) is not None
+        return self._checkpointer.get_tuple(self._checkpoint_config(thread_id)) is not None
 
     def _thread_lock(self, thread_id: str) -> threading.Lock:
         with self._locks_guard:
             return self._locks.setdefault(thread_id, threading.Lock())
 
     @staticmethod
-    def _config(thread_id: str) -> dict[str, dict[str, str]]:
+    def _checkpoint_config(thread_id: str) -> dict[str, dict[str, str]]:
         return {"configurable": {"thread_id": thread_id}}
+
+    def _invocation_config(self, thread_id: str, operation: str) -> dict:
+        config: dict = self._checkpoint_config(thread_id)
+        config.update(self._observability.invocation_config(thread_id, operation))
+        return config
 
 
 @dataclass(frozen=True)

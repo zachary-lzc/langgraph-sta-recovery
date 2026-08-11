@@ -20,6 +20,8 @@ from langgraph_sta_recovery.conversation.service import (
 )
 from langgraph_sta_recovery.conversation.store import ConversationStore
 from langgraph_sta_recovery.graph import build_graph
+from langgraph_sta_recovery.observability import DisabledObservability
+from langgraph_sta_recovery.observability.langfuse import configure_langfuse
 from langgraph_sta_recovery.runtime import (
     PersistentGraphRuntime,
     open_runtime_resources,
@@ -27,7 +29,11 @@ from langgraph_sta_recovery.runtime import (
 )
 
 
-def create_app(*, service: RecoveryConversationService | None = None) -> FastAPI:
+def create_app(
+    *,
+    service: RecoveryConversationService | None = None,
+    observability_status: dict | None = None,
+) -> FastAPI:
     """Create an app with an injected test service or real lifespan resources."""
 
     application = FastAPI(
@@ -36,6 +42,9 @@ def create_app(*, service: RecoveryConversationService | None = None) -> FastAPI
     )
     if service is not None:
         application.state.conversation_service = service
+    application.state.observability_status = (
+        observability_status or DisabledObservability(provider="langfuse").status
+    )
 
     @application.exception_handler(ConversationNotFoundError)
     async def not_found_handler(_request: Request, _exc: ConversationNotFoundError):
@@ -51,6 +60,10 @@ def create_app(*, service: RecoveryConversationService | None = None) -> FastAPI
     @application.get("/health")
     def health() -> dict[str, str]:
         return {"status": "ok", "checkpoint": "available"}
+
+    @application.get("/api/v1/observability")
+    def observability_status(request: Request) -> dict:
+        return request.app.state.observability_status
 
     @application.post(
         "/api/v1/conversations/messages",
@@ -79,13 +92,16 @@ def create_app(*, service: RecoveryConversationService | None = None) -> FastAPI
 @asynccontextmanager
 async def _real_lifespan(application: FastAPI) -> AsyncIterator[None]:
     settings = load_runtime_settings()
+    observability = configure_langfuse(settings)
+    application.state.observability_status = observability.status
     async with AsyncExitStack() as stack:
+        stack.callback(observability.close)
         store = ConversationStore(settings.conversation_db_path)
         stack.callback(store.close)
         resources = stack.enter_context(open_runtime_resources(settings))
         checkpointer = stack.enter_context(open_sqlite_checkpointer(settings.checkpoint_db_path))
         graph = build_graph(services=resources.services, checkpointer=checkpointer)
-        runtime = PersistentGraphRuntime(graph, checkpointer)
+        runtime = PersistentGraphRuntime(graph, checkpointer, observability=observability)
         parser = ProductionIssueParser(resources.services.explainer.llm)
         application.state.conversation_service = RecoveryConversationService(
             store=store,

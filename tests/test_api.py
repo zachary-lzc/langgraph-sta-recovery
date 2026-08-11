@@ -125,6 +125,29 @@ def test_health_does_not_expose_configuration() -> None:
     assert response.json() == {"status": "ok", "checkpoint": "available"}
 
 
+def test_observability_status_is_safe() -> None:
+    client = TestClient(
+        create_app(
+            service=FakeService(),
+            observability_status={
+                "provider": "langfuse",
+                "enabled": True,
+                "environment": "test",
+                "payload_capture": "hidden",
+                "viewer_url": "http://127.0.0.1:3000",
+            },
+        )
+    )
+
+    response = client.get("/api/v1/observability")
+
+    assert response.status_code == 200
+    assert response.json()["provider"] == "langfuse"
+    assert response.json()["payload_capture"] == "hidden"
+    assert "public_key" not in response.text
+    assert "secret" not in response.text.lower()
+
+
 def test_validation_error_does_not_reach_service() -> None:
     service = FakeService()
     client = TestClient(create_app(service=service))

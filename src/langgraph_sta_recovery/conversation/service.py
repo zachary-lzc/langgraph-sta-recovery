@@ -246,11 +246,24 @@ class RecoveryConversationService:
 
 def _merge_draft(stored: Mapping[str, Any], parsed: IssueIntakeDraft) -> IssueIntakeDraft:
     values = dict(stored)
-    for key, value in parsed.model_dump(mode="json").items():
-        if value not in (None, "", [], ()):
-            if key == "warehouse_operation_status" and value == "unknown" and values.get(key):
+    incoming = parsed.model_dump(mode="json")
+
+    if values.get("old_sta_name") and not values.get("new_sta_name"):
+        candidate = incoming.get("new_sta_name") or incoming.get("old_sta_name")
+        if candidate and candidate != values["old_sta_name"]:
+            incoming["new_sta_name"] = candidate
+            incoming["old_sta_name"] = None
+
+    for key, value in incoming.items():
+        if value in (None, "", [], ()):
+            continue
+        existing = values.get(key)
+        if key == "warehouse_operation_status":
+            if existing not in (None, "", "unknown") or value == "unknown":
                 continue
-            values[key] = value
+        elif existing not in (None, "", [], ()):
+            continue
+        values[key] = value
     return IssueIntakeDraft.model_validate(values)
 
 

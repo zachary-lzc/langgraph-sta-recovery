@@ -16,15 +16,16 @@ USER_TEXT = (
 
 
 class FakeJsonLlm:
-    def __init__(self, response: dict) -> None:
+    def __init__(self, response: dict, expected_issue: str = USER_TEXT) -> None:
         self.response = response
+        self.expected_issue = expected_issue
 
     def bind(self, **kwargs):
         assert kwargs == {"response_format": {"type": "json_object"}}
         return self
 
     def invoke(self, prompt: str):
-        assert USER_TEXT in prompt
+        assert self.expected_issue in prompt
         return SimpleNamespace(content=json.dumps(self.response, ensure_ascii=False))
 
 
@@ -67,6 +68,54 @@ def test_parser_repairs_truncated_sta_names_and_rejects_guessed_warehouse_status
     assert draft.old_sta_name == "RP260806001-IriUS-0806海运慢-645"
     assert draft.new_sta_name == "RP260806001-IriUS-0811海运慢-645"
     assert draft.warehouse_operation_status is WarehouseOperationStatus.UNKNOWN
+
+
+@pytest.mark.parametrize(
+    ("model_field", "model_value"),
+    [
+        ("old_sta_name", "RP260806001-IriUS-0811"),
+        ("new_sta_name", "IriUS-0811"),
+    ],
+)
+def test_parser_repairs_one_truncated_sta_using_exact_name_from_message(
+    model_field: str,
+    model_value: str,
+) -> None:
+    issue = "RP260806001-IriUS-0811海运慢-645"
+    response = {
+        "old_sta_name": None,
+        "new_sta_name": None,
+        "target_skus": [],
+        "reason": issue,
+        "repair_mode": None,
+        "warehouse_operation_status": "unknown",
+    }
+    response[model_field] = model_value
+    llm = FakeJsonLlm(response, expected_issue=issue)
+
+    draft = ProductionIssueParser(llm).parse(issue)
+
+    assert getattr(draft, model_field) == issue
+
+
+def test_parser_discards_extra_model_candidate_when_message_has_one_sta() -> None:
+    issue = "RP260806001-IriUS-0811海运慢-645"
+    llm = FakeJsonLlm(
+        {
+            "old_sta_name": issue,
+            "new_sta_name": "IriUS-0811",
+            "target_skus": [],
+            "reason": issue,
+            "repair_mode": None,
+            "warehouse_operation_status": "unknown",
+        },
+        expected_issue=issue,
+    )
+
+    draft = ProductionIssueParser(llm).parse(issue)
+
+    assert draft.old_sta_name == issue
+    assert draft.new_sta_name is None
 
 
 def test_parser_accepts_sku_objects_but_keeps_only_sku_strings() -> None:

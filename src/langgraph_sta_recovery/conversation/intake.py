@@ -140,8 +140,13 @@ def _reconcile_draft(draft: IssueIntakeDraft, issue: str) -> IssueIntakeDraft:
     if len(names) >= 2:
         updates["old_sta_name"] = names[0]
         updates["new_sta_name"] = names[1]
-    elif names and not draft.old_sta_name:
-        updates["old_sta_name"] = names[0]
+    elif names:
+        if draft.new_sta_name and not draft.old_sta_name:
+            updates["old_sta_name"] = None
+            updates["new_sta_name"] = names[0]
+        else:
+            updates["old_sta_name"] = names[0]
+            updates["new_sta_name"] = None
 
     if draft.target_skus:
         updates["repair_mode"] = RepairMode.REMOVE_SKUS

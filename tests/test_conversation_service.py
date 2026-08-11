@@ -169,6 +169,51 @@ def test_new_message_starts_graph_and_returns_warehouse_question(components) -> 
     assert runtime.starts[0][1]["warehouse_operation_status"] == "unknown"
 
 
+def test_follow_up_sta_fills_missing_new_sta_without_overwriting_saved_intake(
+    tmp_path: Path,
+) -> None:
+    store = ConversationStore(tmp_path / "conversation.sqlite")
+    runtime = FakeGraphRuntime()
+    parser = FakeParser(
+        IssueIntakeDraft(
+            old_sta_name="RP260806001-IriUS-0806海运慢-645",
+            reason="生成的5个货件数量不一致，需要取消重新创建",
+            repair_mode=RepairMode.FULL_STA_MIGRATION,
+        )
+    )
+    service = RecoveryConversationService(
+        store=store,
+        parser=parser,
+        runtime=runtime,
+        allow_database_writes=False,
+        thread_id_factory=lambda: "EX-1",
+    )
+    first_message = message("evt-1", "旧 STA 货件数量不一致").model_copy(
+        update={"chat_type": "group"}
+    )
+    second_message = message(
+        "evt-2", "RP260806001-IriUS-0811海运慢-645"
+    ).model_copy(update={"chat_type": "group"})
+
+    try:
+        first_response = service.handle_message(first_message)
+        parser.draft = IssueIntakeDraft(
+            old_sta_name="RP260806001-IriUS-0811海运慢-645",
+            reason="RP260806001-IriUS-0811海运慢-645",
+        )
+        second_response = service.handle_message(second_message)
+    finally:
+        store.close()
+
+    assert first_response.text == "请提供重新创建的新 STA 名称。"
+    assert second_response.interrupt_kind == "manual_intervention"
+    assert len(runtime.starts) == 1
+    initial_state = runtime.starts[0][1]
+    assert initial_state["old_sta_name"] == "RP260806001-IriUS-0806海运慢-645"
+    assert initial_state["new_sta_name"] == "RP260806001-IriUS-0811海运慢-645"
+    assert initial_state["reason"] == "生成的5个货件数量不一致，需要取消重新创建"
+
+
 def test_completed_resumes_only_existing_warehouse_interrupt(components) -> None:
     service, runtime, _ = components
     service.handle_message(message("evt-1", "异常描述"))

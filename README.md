@@ -108,6 +108,7 @@ API_HOST=127.0.0.1
 API_PORT=8091
 CONVERSATION_DB_PATH=.data/conversations.sqlite
 ALLOW_DATABASE_WRITES=false
+LIVE_WRITE_ALLOWED_THREAD_IDS=
 ```
 
 ```bash
@@ -123,12 +124,12 @@ curl http://127.0.0.1:8091/health
 内部 HTTP 合同包括：
 
 - `POST /api/v1/conversations/messages`：接收飞书文本，创建或恢复当前对话。
-- `POST /api/v1/cases/{thread_id}/actions`：处理仓库状态确认、查看 SQL、批准、修改、拒绝或终止。
+- `POST /api/v1/cases/{thread_id}/actions`：处理仓库状态确认、查看 SQL、批准、修改、拒绝、检查进度或终止。
 - `GET /api/v1/cases/{thread_id}`：查看安全摘要，不返回完整 State、连接信息或密钥。
 
 飞书回调仍由 `yipeng-feishu-app` 的 `/api/feishu/sta-recovery` 承接。Java 服务负责飞书验签、`event_id` 幂等、异步分发和卡片呈现；Python 服务负责自然语言 intake、LangGraph checkpoint 和业务流程恢复。同一飞书用户在同一会话中的后续回答会映射到同一个 `thread_id`。
 
-当前联调必须保持 `ALLOW_DATABASE_WRITES=false`。因此可以查询真实数据、生成确定性方案和 SQL Preview，也可以点击「批准」验证交互，但安全门会明确提示未执行数据库写入。
+默认联调必须保持 `ALLOW_DATABASE_WRITES=false`。受控真实验证时，只有同时设置 `ALLOW_DATABASE_WRITES=true`，并把目标案件的完整 `thread_id` 写入 `LIVE_WRITE_ALLOWED_THREAD_IDS`，飞书批准才会恢复 Graph。允许列表使用逗号分隔；不在列表中的案件即使全局开关开启也会被拒绝。验证结束后必须清空允许列表并恢复全局开关。
 
 ## 交互式全流程演练（推荐先使用）
 
@@ -352,6 +353,8 @@ uv run sta-recovery resume \
 ```
 
 当前 V1 通过此命令模拟调度器按 `next_check_at` 恢复。以后接入实际调度器时，仍然调用相同的 `thread_id + Command(resume={"action": "check"})`，Graph 无需重写。
+
+飞书接入会在 `upload_wait` 和 `delivery_wait` 卡片中显示「检查进度」按钮；该动作在其他 interrupt 上会返回冲突，不会创建替代 checkpoint。Pulsar 发布失败会保存为人工中断，卡片只展示异常类型和补偿提示，不泄露连接信息。
 
 ## 测试：完全模拟，不访问真实数据
 

@@ -188,16 +188,13 @@ class RecoveryConversationService:
         if action.action in {"approve", "revise", "reject"}:
             self._require_approval_binding(action, current, kind)
             write_allowed = (
-                self._allow_database_writes
-                and thread_id in self._live_write_allowed_threads
+                self._allow_database_writes and thread_id in self._live_write_allowed_threads
             )
             if action.action == "approve" and not write_allowed:
                 return render_graph_result(
                     current,
                     event_id=action.event_id,
-                    text_override=(
-                        "当前案件未获得真实数据库写入授权，本次批准未执行。"
-                    ),
+                    text_override=("当前案件未获得真实数据库写入授权，本次批准未执行。"),
                     blocked=True,
                 )
             resume_payload = {
@@ -221,9 +218,7 @@ class RecoveryConversationService:
             }
         elif action.action == "check":
             if kind not in {"upload_wait", "delivery_wait"}:
-                raise ConversationConflictError(
-                    "check action does not match current interrupt"
-                )
+                raise ConversationConflictError("check action does not match current interrupt")
             resume_payload = {"action": "check"}
         elif action.action == "terminate":
             if kind != "manual_intervention":

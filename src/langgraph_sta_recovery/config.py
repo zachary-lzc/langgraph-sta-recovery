@@ -43,9 +43,7 @@ class RuntimeSettings(BaseSettings):
         """Return normalized case ids that may cross the live-write gate."""
 
         return frozenset(
-            item.strip()
-            for item in self.live_write_allowed_thread_ids.split(",")
-            if item.strip()
+            item.strip() for item in self.live_write_allowed_thread_ids.split(",") if item.strip()
         )
 
 

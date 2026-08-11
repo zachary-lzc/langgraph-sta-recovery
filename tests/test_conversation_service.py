@@ -208,9 +208,9 @@ def test_follow_up_sta_fills_missing_new_sta_without_overwriting_saved_intake(
     first_message = message("evt-1", "旧 STA 货件数量不一致").model_copy(
         update={"chat_type": "group"}
     )
-    second_message = message(
-        "evt-2", "RP260806001-IriUS-0811海运慢-645"
-    ).model_copy(update={"chat_type": "group"})
+    second_message = message("evt-2", "RP260806001-IriUS-0811海运慢-645").model_copy(
+        update={"chat_type": "group"}
+    )
 
     try:
         first_response = service.handle_message(first_message)

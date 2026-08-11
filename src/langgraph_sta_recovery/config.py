@@ -32,6 +32,9 @@ class RuntimeSettings(BaseSettings):
     zhipu_base_url: AnyHttpUrl
     zhipu_chat_model: str
     checkpoint_db_path: Path = Path(".data/checkpoints.sqlite")
+    conversation_db_path: Path = Path(".data/conversations.sqlite")
+    api_host: str = "127.0.0.1"
+    api_port: int = 8091
     allow_database_writes: bool = False
 
 

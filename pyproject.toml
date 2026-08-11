@@ -9,6 +9,7 @@ description = "Human-approved LangGraph workflow for STA shipment exception reco
 readme = "README.md"
 requires-python = ">=3.11"
 dependencies = [
+  "fastapi>=0.116",
   "httpx[socks]>=0.28",
   "langchain-openai>=0.3",
   "langgraph>=1.0",
@@ -20,6 +21,7 @@ dependencies = [
   "rich>=13.9",
   "sqlalchemy>=2.0",
   "typer>=0.15",
+  "uvicorn>=0.35",
 ]
 
 [project.scripts]
@@ -45,4 +47,3 @@ target-version = "py311"
 
 [tool.ruff.lint]
 select = ["E", "F", "I", "UP", "B", "SIM"]
-

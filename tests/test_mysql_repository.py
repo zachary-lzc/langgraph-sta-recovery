@@ -9,7 +9,12 @@ from langgraph_sta_recovery.adapters.mysql import (
     SqlAlchemyStaRepository,
     StaleSnapshotError,
 )
-from langgraph_sta_recovery.schemas import NewStaContext, RemovalRepairPlan, RepairStatus
+from langgraph_sta_recovery.schemas import (
+    NewStaContext,
+    ProgressStatus,
+    RemovalRepairPlan,
+    RepairStatus,
+)
 from langgraph_sta_recovery.snapshot import calculate_snapshot_hash
 from langgraph_sta_recovery.sql_preview import build_sql_preview
 
@@ -169,6 +174,60 @@ def test_load_snapshot_collects_targets_and_detects_only_true_empty_box(reposito
     assert {product.sku for product in snapshot.target_products} == {"SKU-A", "SKU-B"}
     assert sum(detail.total_number for detail in snapshot.target_details) == 5
     assert snapshot.empty_box_ids == (302,)
+
+
+@pytest.mark.parametrize("stored_status", ["success", " SUCCESS ", "succeeded", "completed"])
+def test_load_upload_progress_recognizes_success_status(
+    engine,
+    repository,
+    stored_status,
+) -> None:
+    with engine.begin() as connection:
+        connection.execute(
+            text("UPDATE sta_wave SET error_msg = :status WHERE wave_picking_no = 'WP-1'"),
+            {"status": stored_status},
+        )
+
+    progress = repository.load_upload_progress(
+        tenant_id="test",
+        wave_picking_no="WP-1",
+        new_inbound_plan_id="new-id",
+        baseline_task_id="old-task",
+    )
+
+    assert progress.status is ProgressStatus.SUCCEEDED
+    assert progress.task_id == "old-task"
+    assert progress.error is None
+
+
+def test_load_upload_progress_without_error_stays_pending(repository) -> None:
+    progress = repository.load_upload_progress(
+        tenant_id="test",
+        wave_picking_no="WP-1",
+        new_inbound_plan_id="new-id",
+        baseline_task_id="old-task",
+    )
+
+    assert progress.status is ProgressStatus.PENDING
+
+
+def test_load_upload_progress_preserves_real_failure(engine, repository) -> None:
+    with engine.begin() as connection:
+        connection.execute(
+            text(
+                "UPDATE sta_wave SET error_msg = 'packing rejected' WHERE wave_picking_no = 'WP-1'"
+            )
+        )
+
+    progress = repository.load_upload_progress(
+        tenant_id="test",
+        wave_picking_no="WP-1",
+        new_inbound_plan_id="new-id",
+        baseline_task_id="old-task",
+    )
+
+    assert progress.status is ProgressStatus.FAILED
+    assert progress.error == "packing rejected"
 
 
 def test_execute_remove_skus_is_atomic_and_idempotent(

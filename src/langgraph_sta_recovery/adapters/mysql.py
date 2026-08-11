@@ -303,15 +303,17 @@ class SqlAlchemyStaRepository:
             )
         if row is None:
             raise DataNotFoundError(f"Wave not found: {wave_picking_no}")
-        if row["error_msg"]:
+        error = str(row["error_msg"] or "").strip()
+        task_id = row["task_id"]
+        if error.lower() in {"success", "succeeded", "completed"}:
+            return UploadProgress(status=ProgressStatus.SUCCEEDED, task_id=task_id)
+        if error:
             return UploadProgress(
                 status=ProgressStatus.FAILED,
-                task_id=row["task_id"],
-                error=row["error_msg"],
+                task_id=task_id,
+                error=error,
             )
-        task_id = row["task_id"]
-        if task_id and task_id != baseline_task_id:
-            return UploadProgress(status=ProgressStatus.PENDING, task_id=task_id)
+        del baseline_task_id
         return UploadProgress(status=ProgressStatus.PENDING, task_id=task_id)
 
     def load_box_matching_progress(

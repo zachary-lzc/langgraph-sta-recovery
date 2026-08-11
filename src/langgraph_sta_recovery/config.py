@@ -37,6 +37,12 @@ class RuntimeSettings(BaseSettings):
     api_port: int = 8091
     allow_database_writes: bool = False
     live_write_allowed_thread_ids: str = ""
+    observability_enabled: bool = False
+    observability_include_payloads: bool = False
+    langsmith_api_key: SecretStr | None = None
+    langsmith_project: str = "sta-recovery"
+    langsmith_endpoint: AnyHttpUrl = "https://api.smith.langchain.com"
+    langsmith_viewer_url: AnyHttpUrl = "https://smith.langchain.com"
 
     @property
     def live_write_allowed_threads(self) -> frozenset[str]:

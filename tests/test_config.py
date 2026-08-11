@@ -4,6 +4,7 @@ import pytest
 from pydantic import ValidationError
 
 from langgraph_sta_recovery.config import RuntimeSettings
+from langgraph_sta_recovery.observability.langsmith import configure_langsmith
 
 
 def valid_values() -> dict[str, object]:
@@ -34,3 +35,48 @@ def test_database_writes_are_disabled_by_default() -> None:
     settings = RuntimeSettings(_env_file=None, **valid_values())
 
     assert settings.allow_database_writes is False
+
+
+def test_observability_is_safe_and_disabled_by_default() -> None:
+    settings = RuntimeSettings(_env_file=None, **valid_values())
+
+    assert settings.observability_enabled is False
+    assert settings.observability_include_payloads is False
+
+
+def test_enabling_langsmith_requires_api_key() -> None:
+    settings = RuntimeSettings(
+        _env_file=None,
+        **valid_values(),
+        observability_enabled=True,
+    )
+
+    with pytest.raises(ValueError, match="LANGSMITH_API_KEY"):
+        configure_langsmith(settings)
+
+
+def test_langsmith_configuration_hides_payloads_by_default(monkeypatch) -> None:
+    for name in (
+        "LANGSMITH_TRACING",
+        "LANGSMITH_API_KEY",
+        "LANGSMITH_PROJECT",
+        "LANGSMITH_ENDPOINT",
+        "LANGSMITH_HIDE_INPUTS",
+        "LANGSMITH_HIDE_OUTPUTS",
+    ):
+        monkeypatch.delenv(name, raising=False)
+    settings = RuntimeSettings(
+        _env_file=None,
+        **valid_values(),
+        observability_enabled=True,
+        langsmith_api_key="trace-secret",
+        langsmith_project="sta-recovery-test",
+    )
+
+    observability = configure_langsmith(settings)
+
+    assert observability.status["enabled"] is True
+    assert observability.status["payload_capture"] == "hidden"
+    assert observability.status.get("api_key") is None
+    assert __import__("os").environ["LANGSMITH_HIDE_INPUTS"] == "true"
+    assert __import__("os").environ["LANGSMITH_HIDE_OUTPUTS"] == "true"

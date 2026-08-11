@@ -31,7 +31,7 @@ def success(data: dict) -> httpx.Response:
     return httpx.Response(200, json={"code": 0, "message": "操作成功", "data": data})
 
 
-def test_packing_group_is_discovered_then_verified() -> None:
+def test_packing_group_is_discovered_from_group_items() -> None:
     paths: list[str] = []
 
     def handler(request: httpx.Request) -> httpx.Response:
@@ -56,18 +56,6 @@ def test_packing_group_is_discovered_then_verified() -> None:
                     "packingGroupList": [{"packingGroupId": "new-group"}],
                 }
             )
-        if request.url.path.endswith("/listInboundPlanGroupPacking"):
-            assert json.loads(request.content) == {
-                "sid": 1001,
-                "inboundPlanId": "new-id",
-                "packingGroupIdList": ["new-group"],
-            }
-            return success(
-                {
-                    "inboundPlanId": "new-id",
-                    "packingGroupList": [{"packingGroupId": "new-group"}],
-                }
-            )
         raise AssertionError(f"Unexpected path: {request.url.path}")
 
     client = make_client(handler)
@@ -79,8 +67,51 @@ def test_packing_group_is_discovered_then_verified() -> None:
     assert paths == [
         "/lingxing/amzStaServer/openapi/inbound-plan/page",
         "/lingxing/amzStaServer/openapi/inbound-packing/listPackingGroupItems",
-        "/lingxing/amzStaServer/openapi/inbound-plan/listInboundPlanGroupPacking",
     ]
+
+
+def test_new_sta_resolution_does_not_require_existing_shipment_packing() -> None:
+    """A recreated STA has a packing group before it has shipment packing results."""
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        if request.url.path.endswith("/inbound-plan/page"):
+            return success(
+                {
+                    "total": 1,
+                    "records": [
+                        {
+                            "inboundPlanId": "new-id",
+                            "planName": "NEW-STA",
+                            "status": "ACTIVE",
+                            "shipmentList": [],
+                        }
+                    ],
+                }
+            )
+        if request.url.path.endswith("/inbound-packing/listPackingGroupItems"):
+            return success(
+                {
+                    "inboundPlanId": "new-id",
+                    "packingGroupList": [{"packingGroupId": "new-group"}],
+                }
+            )
+        if request.url.path.endswith("/listInboundPlanGroupPacking"):
+            return httpx.Response(
+                200,
+                json={
+                    "code": 403,
+                    "msg": "包装组不存在或包装组id与任务编号不匹配",
+                    "data": None,
+                },
+            )
+        raise AssertionError(f"Unexpected path: {request.url.path}")
+
+    client = make_client(handler)
+
+    result = client.find_new_sta_by_exact_name(sid=1001, inbound_plan_name="NEW-STA")
+
+    assert result.inbound_plan_id == "new-id"
+    assert result.packing_group_id == "new-group"
 
 
 @pytest.mark.parametrize(
@@ -117,30 +148,6 @@ def test_non_unique_discovered_packing_groups_are_rejected(groups, expected_coun
         client.find_new_sta_by_exact_name(sid=1001, inbound_plan_name="NEW-STA")
 
     assert packing_verification_called is False
-
-
-def test_verified_packing_group_must_match_discovered_id() -> None:
-    def handler(request: httpx.Request) -> httpx.Response:
-        if request.url.path.endswith("/inbound-plan/page"):
-            return success(
-                {
-                    "total": 1,
-                    "records": [{"inboundPlanId": "new-id", "planName": "NEW-STA"}],
-                }
-            )
-        if request.url.path.endswith("/inbound-packing/listPackingGroupItems"):
-            return success({"packingGroupList": [{"packingGroupId": "GROUP-1"}]})
-        if request.url.path.endswith("/listInboundPlanGroupPacking"):
-            return success({"packingGroupList": [{"packingGroupId": "GROUP-2"}]})
-        raise AssertionError(f"Unexpected path: {request.url.path}")
-
-    client = make_client(handler)
-
-    with pytest.raises(
-        lingxing_module.InvalidPackingGroupError,
-        match="GROUP-1.*GROUP-2",
-    ):
-        client.find_new_sta_by_exact_name(sid=1001, inbound_plan_name="NEW-STA")
 
 
 def test_find_new_sta_rejects_multiple_exact_matches() -> None:

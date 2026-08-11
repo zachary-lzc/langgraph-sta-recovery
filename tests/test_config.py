@@ -72,11 +72,13 @@ def test_langsmith_configuration_hides_payloads_by_default(monkeypatch) -> None:
         langsmith_api_key="trace-secret",
         langsmith_project="sta-recovery-test",
     )
+    environment: dict[str, str] = {}
 
-    observability = configure_langsmith(settings)
+    observability = configure_langsmith(settings, environment=environment)
 
     assert observability.status["enabled"] is True
     assert observability.status["payload_capture"] == "hidden"
     assert observability.status.get("api_key") is None
-    assert __import__("os").environ["LANGSMITH_HIDE_INPUTS"] == "true"
-    assert __import__("os").environ["LANGSMITH_HIDE_OUTPUTS"] == "true"
+    assert environment["LANGSMITH_HIDE_INPUTS"] == "true"
+    assert environment["LANGSMITH_HIDE_OUTPUTS"] == "true"
+    assert "LANGSMITH_TRACING" not in __import__("os").environ

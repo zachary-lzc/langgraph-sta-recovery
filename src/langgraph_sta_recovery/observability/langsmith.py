@@ -1,7 +1,7 @@
 """Secure LangSmith configuration and LangGraph run metadata."""
 
 import os
-from collections.abc import Iterator
+from collections.abc import Iterator, MutableMapping
 from contextlib import contextmanager
 from typing import Any
 
@@ -46,17 +46,22 @@ class LangSmithObservability:
         }
 
 
-def configure_langsmith(settings: RuntimeSettings):
+def configure_langsmith(
+    settings: RuntimeSettings,
+    *,
+    environment: MutableMapping[str, str] | None = None,
+):
     """Configure LangSmith from validated settings without exposing credentials."""
 
+    target_environment = os.environ if environment is None else environment
     if not settings.observability_enabled:
-        os.environ["LANGSMITH_TRACING"] = "false"
+        target_environment["LANGSMITH_TRACING"] = "false"
         return DisabledObservability(provider="langsmith")
     if settings.langsmith_api_key is None:
         raise ValueError("LANGSMITH_API_KEY is required when observability is enabled")
 
     include_payloads = settings.observability_include_payloads
-    os.environ.update(
+    target_environment.update(
         {
             "LANGSMITH_TRACING": "true",
             "LANGSMITH_API_KEY": settings.langsmith_api_key.get_secret_value(),

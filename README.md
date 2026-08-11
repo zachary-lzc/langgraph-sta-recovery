@@ -381,3 +381,48 @@ uv run ruff format --check .
 7. [nodes/recovery.py](src/langgraph_sta_recovery/nodes/recovery.py)：循环、等待与双层重试。
 8. [adapters](src/langgraph_sta_recovery/adapters)：Graph 与真实系统之间的工程边界。
 9. [tests](tests)：在不接触线上系统的情况下验证整张 Graph。
+
+## LangSmith 可视化追踪（官方方案分支）
+
+本分支在保留现有 FastAPI、飞书入口和 SQLite checkpoint 的基础上，接入 LangGraph
+官方生态的 LangSmith Observability。每个案件仍使用已有 `thread_id`；一次 `start` 和
+后续多次 `resume` 会在 LangSmith 的 Threads 视图中归为同一个案件。
+
+默认关闭追踪，默认不发送 Graph 的输入和输出。只在本地未跟踪的 `.env` 增加：
+
+```dotenv
+OBSERVABILITY_ENABLED=true
+OBSERVABILITY_INCLUDE_PAYLOADS=false
+LANGSMITH_API_KEY=替换为本地LangSmith密钥
+LANGSMITH_PROJECT=sta-recovery
+LANGSMITH_ENDPOINT=https://api.smith.langchain.com
+LANGSMITH_VIEWER_URL=https://smith.langchain.com
+```
+
+常驻启动方式不变：
+
+```bash
+uv run sta-recovery serve
+```
+
+需要让本机进程脱离当前终端进行联调时，可以使用：
+
+```bash
+mkdir -p .data
+nohup uv run sta-recovery serve > .data/sta-recovery.log 2>&1 &
+```
+
+确认应用侧配置已生效，但不暴露 API key：
+
+```bash
+curl http://127.0.0.1:8091/api/v1/observability
+```
+
+随后从飞书新建一个异常案件并完成一次人工回复，在 LangSmith 的 `sta-recovery` project
+中打开 Threads，以案件 `thread_id` 筛选。节点详情应该能看到实际执行顺序、耗时、错误
+和 start/resume 分段；因为安全默认值隐藏 payload，页面不会显示 STA、SKU、SQL 或完整
+State。完整调研与取舍见
+[观测平台调研](docs/observability-platform-evaluation.md)。
+
+注意：LangSmith Studio 的完整 Graph/Thread 编辑面向 LangGraph Agent Server。本分支接入
+的是 Trace/Thread 可观测性，没有为了 UI 替换当前已经工作的自建服务运行时。

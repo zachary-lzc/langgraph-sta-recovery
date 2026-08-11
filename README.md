@@ -381,3 +381,51 @@ uv run ruff format --check .
 7. [nodes/recovery.py](src/langgraph_sta_recovery/nodes/recovery.py)：循环、等待与双层重试。
 8. [adapters](src/langgraph_sta_recovery/adapters)：Graph 与真实系统之间的工程边界。
 9. [tests](tests)：在不接触线上系统的情况下验证整张 Graph。
+
+## Langfuse 自托管可视化追踪（推荐内网方案分支）
+
+本分支保留现有 FastAPI、飞书入口和 SQLite checkpoint，通过 Langfuse 官方
+CallbackHandler 记录 LangGraph 的实际节点轨迹。每次 `start` / `resume` 是一条 trace，
+同一案件使用 `session_id=thread_id` 串联，所以人工中断前后仍能按一个案件查看。
+
+先按 [Langfuse 本地部署说明](deploy/langfuse/README.md) 启动自托管平台并创建 project
+keys。然后只在未跟踪的 `.env` 增加：
+
+```dotenv
+OBSERVABILITY_ENABLED=true
+OBSERVABILITY_INCLUDE_PAYLOADS=false
+LANGFUSE_PUBLIC_KEY=替换为本地项目公钥
+LANGFUSE_SECRET_KEY=替换为本地项目密钥
+LANGFUSE_BASE_URL=http://127.0.0.1:3000
+LANGFUSE_TRACING_ENVIRONMENT=development
+```
+
+常驻启动方式不变：
+
+```bash
+uv sync --dev
+uv run sta-recovery serve
+```
+
+需要让本机进程脱离当前终端进行联调时，可以使用：
+
+```bash
+mkdir -p .data
+nohup uv run sta-recovery serve > .data/sta-recovery.log 2>&1 &
+```
+
+确认应用已启用 Langfuse，但响应不含任何 project key：
+
+```bash
+curl http://127.0.0.1:8091/api/v1/observability
+```
+
+从飞书新建异常案件，完成人工仓库状态确认或审批，再进入 Langfuse 的 Traces / Sessions
+视图，按卡片中的案件 `thread_id` 查询。Agent Graph 应展示实际 Node 路径；同一 Session
+下能看到初始运行和后续恢复。默认 masker 会在 OTEL 导出阶段隐藏 inputs、outputs、
+prompt、message、SQL/statement、metadata 和异常正文，但保留 Node 名、层级、耗时、
+异常类型和案件 Session 关联。
+
+完整调研与平台边界见
+[观测平台调研](docs/observability-platform-evaluation.md)。Trace 是诊断副本，SQLite
+checkpoint、业务审计事件和数据库结果仍是流程恢复与追责的事实来源。

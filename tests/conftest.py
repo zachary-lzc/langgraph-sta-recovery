@@ -212,8 +212,12 @@ class FakeRepairRepository:
 class FakePublisher:
     upload_messages: list[str] = field(default_factory=list)
     delivery_messages: list[str] = field(default_factory=list)
+    fail_upload: bool = False
+    fail_delivery: bool = False
 
     def publish_upload_packing(self, *, wave_picking_no: str, idempotency_key: str):
+        if self.fail_upload:
+            raise ConnectionError("upload broker unavailable")
         self.upload_messages.append(idempotency_key)
         return PublishedMessage(
             topic="sta_upload_packing",
@@ -228,6 +232,8 @@ class FakePublisher:
         inbound_plan_id: str,
         idempotency_key: str,
     ):
+        if self.fail_delivery:
+            raise ConnectionError("delivery broker unavailable")
         self.delivery_messages.append(idempotency_key)
         return PublishedMessage(
             topic="upload_sta_delivery",

@@ -25,28 +25,39 @@ def trigger_upload_recovery(
     state: StaRecoveryState,
     *,
     services: RecoveryServices,
-) -> dict:
+) -> Command[Literal["wait_for_upload", "request_manual_intervention"]]:
     old_sta = OldStaContext.model_validate(state["old_sta"])
     attempts = state.get("upload_trigger_attempts", 0) + 1
     key = f"{state['exception_id']}:{state['proposal_version']}:upload:{attempts}"
-    published = services.publisher.publish_upload_packing(
-        wave_picking_no=old_sta.wave_picking_no,
-        idempotency_key=key,
+    try:
+        published = services.publisher.publish_upload_packing(
+            wave_picking_no=old_sta.wave_picking_no,
+            idempotency_key=key,
+        )
+    except Exception as exc:
+        return _publish_failure(
+            reason_code="upload_publish_failed",
+            question="数据库修复已提交，但装箱上传消息发布失败，需要人工补偿。",
+            error_type=type(exc).__name__,
+            idempotency_key=key,
+        )
+    return Command(
+        update={
+            "upload_status": ProgressStatus.PENDING.value,
+            "upload_trigger_attempts": attempts,
+            "upload_message_id": published.message_id,
+            "workflow_stage": WorkflowStage.UPLOAD_WAIT.value,
+            "next_check_at": _next_check_iso(),
+            "waiting_reason": "Waiting for packing upload, shipment creation, and FBA matching",
+            "audit_events": [
+                {
+                    "event": "upload_recovery_triggered",
+                    "details": {"attempt": attempts, "message_id": published.message_id},
+                }
+            ],
+        },
+        goto="wait_for_upload",
     )
-    return {
-        "upload_status": ProgressStatus.PENDING.value,
-        "upload_trigger_attempts": attempts,
-        "upload_message_id": published.message_id,
-        "workflow_stage": WorkflowStage.UPLOAD_WAIT.value,
-        "next_check_at": _next_check_iso(),
-        "waiting_reason": "Waiting for packing upload, shipment creation, and FBA matching",
-        "audit_events": [
-            {
-                "event": "upload_recovery_triggered",
-                "details": {"attempt": attempts, "message_id": published.message_id},
-            }
-        ],
-    }
 
 
 def wait_for_upload(state: StaRecoveryState) -> Command[Literal["check_upload_progress"]]:
@@ -161,32 +172,70 @@ def trigger_delivery_recovery(
     state: StaRecoveryState,
     *,
     services: RecoveryServices,
-) -> dict:
+) -> Command[Literal["wait_for_delivery", "request_manual_intervention"]]:
     old_sta = OldStaContext.model_validate(state["old_sta"])
     new_sta = NewStaContext.model_validate(state["new_sta"])
     attempts = state.get("delivery_trigger_attempts", 0) + 1
     key = f"{state['exception_id']}:{state['proposal_version']}:delivery:{attempts}"
-    published = services.publisher.publish_upload_delivery(
-        wave_picking_no=old_sta.wave_picking_no,
-        inbound_plan_id=new_sta.inbound_plan_id,
-        idempotency_key=key,
-    )
+    try:
+        published = services.publisher.publish_upload_delivery(
+            wave_picking_no=old_sta.wave_picking_no,
+            inbound_plan_id=new_sta.inbound_plan_id,
+            idempotency_key=key,
+        )
+    except Exception as exc:
+        return _publish_failure(
+            reason_code="delivery_publish_failed",
+            question="装箱上传已完成，但配送消息发布失败，需要人工补偿。",
+            error_type=type(exc).__name__,
+            idempotency_key=key,
+        )
     now = datetime.now(UTC)
-    return {
-        "delivery_status": ProgressStatus.PENDING.value,
-        "delivery_trigger_attempts": attempts,
-        "delivery_message_id": published.message_id,
-        "delivery_triggered_at": now.isoformat(),
-        "workflow_stage": WorkflowStage.DELIVERY_WAIT.value,
-        "next_check_at": (now + timedelta(seconds=30)).isoformat(),
-        "waiting_reason": "Waiting for delivery confirmation and shipment packing update",
-        "audit_events": [
-            {
-                "event": "delivery_recovery_triggered",
-                "details": {"attempt": attempts, "message_id": published.message_id},
-            }
-        ],
-    }
+    return Command(
+        update={
+            "delivery_status": ProgressStatus.PENDING.value,
+            "delivery_trigger_attempts": attempts,
+            "delivery_message_id": published.message_id,
+            "delivery_triggered_at": now.isoformat(),
+            "workflow_stage": WorkflowStage.DELIVERY_WAIT.value,
+            "next_check_at": (now + timedelta(seconds=30)).isoformat(),
+            "waiting_reason": "Waiting for delivery confirmation and shipment packing update",
+            "audit_events": [
+                {
+                    "event": "delivery_recovery_triggered",
+                    "details": {"attempt": attempts, "message_id": published.message_id},
+                }
+            ],
+        },
+        goto="wait_for_delivery",
+    )
+
+
+def _publish_failure(
+    *,
+    reason_code: str,
+    question: str,
+    error_type: str,
+    idempotency_key: str,
+) -> Command[Literal["request_manual_intervention"]]:
+    return Command(
+        update={
+            "workflow_stage": WorkflowStage.MANUAL.value,
+            "manual_reason_code": reason_code,
+            "pending_question": question,
+            "error": error_type,
+            "audit_events": [
+                {
+                    "event": reason_code,
+                    "details": {
+                        "error_type": error_type,
+                        "idempotency_key": idempotency_key,
+                    },
+                }
+            ],
+        },
+        goto="request_manual_intervention",
+    )
 
 
 def wait_for_delivery(state: StaRecoveryState) -> Command[Literal["check_delivery_progress"]]:

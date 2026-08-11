@@ -1,3 +1,4 @@
+import pytest
 from langgraph.types import Command
 
 from langgraph_sta_recovery.graph import build_graph
@@ -93,3 +94,62 @@ def test_failed_upload_is_republished_with_bounded_attempts(fakes, valid_input, 
 
     assert manual["__interrupt__"][0].value["kind"] == "manual_intervention"
     assert len(fakes.publisher.upload_messages) == 2
+
+
+def test_upload_publish_failure_pauses_for_manual_intervention(
+    fakes,
+    valid_input,
+    config,
+) -> None:
+    fakes.publisher.fail_upload = True
+    graph = build_graph(services=fakes.services)
+    graph.invoke(valid_input, config=config)
+
+    try:
+        paused = graph.invoke(
+            Command(resume={"action": "approve", "approved_by": "reviewer"}),
+            config=config,
+        )
+    except ConnectionError:
+        pytest.fail("upload publish error escaped the graph")
+
+    payload = paused["__interrupt__"][0].value
+    assert payload["kind"] == "manual_intervention"
+    assert payload["reason_code"] == "upload_publish_failed"
+    assert len(fakes.repair.calls) == 1
+    assert fakes.publisher.upload_messages == []
+
+
+def test_delivery_publish_failure_pauses_for_manual_intervention(
+    fakes,
+    valid_input,
+    config,
+) -> None:
+    graph = build_graph(services=fakes.services)
+    graph.invoke(valid_input, config=config)
+    graph.invoke(
+        Command(resume={"action": "approve", "approved_by": "reviewer"}),
+        config=config,
+    )
+    fakes.query.upload_progress = UploadProgress(
+        status=ProgressStatus.SUCCEEDED,
+        task_id="new-task",
+    )
+    fakes.query.box_progress = BoxMatchingProgress(
+        status=MatchingStatus.MATCHED,
+        expected_count=1,
+        matched_count=1,
+        new_shipment_ids=frozenset({"NEW-SHIPMENT"}),
+    )
+    fakes.publisher.fail_delivery = True
+
+    try:
+        paused = graph.invoke(Command(resume={"action": "check"}), config=config)
+    except ConnectionError:
+        pytest.fail("delivery publish error escaped the graph")
+
+    payload = paused["__interrupt__"][0].value
+    assert payload["kind"] == "manual_intervention"
+    assert payload["reason_code"] == "delivery_publish_failed"
+    assert len(fakes.repair.calls) == 1
+    assert fakes.publisher.delivery_messages == []

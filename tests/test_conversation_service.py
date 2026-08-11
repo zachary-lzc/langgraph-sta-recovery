@@ -383,6 +383,29 @@ def test_check_resumes_upload_wait(components) -> None:
     assert runtime.resumes == [("EX-1", {"action": "check"})]
 
 
+@pytest.mark.parametrize("terminal_stage", ["completed", "cancelled"])
+def test_check_terminal_case_is_repeatable_without_resuming_graph(
+    components,
+    terminal_stage: str,
+) -> None:
+    service, runtime, _ = components
+    runtime.states["EX-1"] = {
+        "exception_id": "EX-1",
+        "workflow_stage": terminal_stage,
+    }
+
+    first = service.handle_action("EX-1", action("evt-check-1", "check"))
+    second = service.handle_action("EX-1", action("evt-check-2", "check"))
+
+    assert first.stage == terminal_stage
+    assert second.stage == terminal_stage
+    assert first.interrupt_kind is None
+    assert second.interrupt_kind is None
+    assert first.actions == []
+    assert second.actions == []
+    assert runtime.resumes == []
+
+
 def test_check_rejects_approval_interrupt(components) -> None:
     service, runtime, _ = components
     runtime.states["EX-1"] = approval_result()

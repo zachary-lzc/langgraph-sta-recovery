@@ -217,6 +217,8 @@ class RecoveryConversationService:
                 "operator": action.operator,
             }
         elif action.action == "check":
+            if current.get("workflow_stage") in _TERMINAL_STAGES:
+                return render_graph_result(current, event_id=action.event_id)
             if kind not in {"upload_wait", "delivery_wait"}:
                 raise ConversationConflictError("check action does not match current interrupt")
             resume_payload = {"action": "check"}

@@ -137,13 +137,11 @@ def classify_warehouse_answer(
 def _reconcile_draft(draft: IssueIntakeDraft, issue: str) -> IssueIntakeDraft:
     names = tuple(dict.fromkeys(_STA_NAME_PATTERN.findall(issue)))
     updates: dict[str, Any] = {}
-    if names and not draft.old_sta_name:
-        updates["old_sta_name"] = names[0]
-    if len(names) >= 2 and not draft.new_sta_name:
-        updates["new_sta_name"] = names[1]
-    if len(names) == 2 and draft.old_sta_name == draft.new_sta_name:
+    if len(names) >= 2:
         updates["old_sta_name"] = names[0]
         updates["new_sta_name"] = names[1]
+    elif names and not draft.old_sta_name:
+        updates["old_sta_name"] = names[0]
 
     if draft.target_skus:
         updates["repair_mode"] = RepairMode.REMOVE_SKUS
@@ -154,4 +152,6 @@ def _reconcile_draft(draft: IssueIntakeDraft, issue: str) -> IssueIntakeDraft:
     explicit_status = classify_warehouse_answer(issue)
     if isinstance(explicit_status, WarehouseOperationStatus):
         updates["warehouse_operation_status"] = explicit_status
+    else:
+        updates["warehouse_operation_status"] = WarehouseOperationStatus.UNKNOWN
     return draft.model_copy(update=updates) if updates else draft

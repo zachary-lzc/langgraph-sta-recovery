@@ -50,6 +50,25 @@ def test_parser_extracts_full_migration_without_guessing_warehouse_status() -> N
     assert draft.missing_fields() == ()
 
 
+def test_parser_repairs_truncated_sta_names_and_rejects_guessed_warehouse_status() -> None:
+    llm = FakeJsonLlm(
+        {
+            "old_sta_name": "RP260806001-IriUS-0806",
+            "new_sta_name": "RP260806001-IriUS-0811",
+            "target_skus": [],
+            "reason": "货件数量不一致，需要取消重新创建",
+            "repair_mode": "full_sta_migration",
+            "warehouse_operation_status": "not_started",
+        }
+    )
+
+    draft = ProductionIssueParser(llm).parse(USER_TEXT)
+
+    assert draft.old_sta_name == "RP260806001-IriUS-0806海运慢-645"
+    assert draft.new_sta_name == "RP260806001-IriUS-0811海运慢-645"
+    assert draft.warehouse_operation_status is WarehouseOperationStatus.UNKNOWN
+
+
 def test_parser_accepts_sku_objects_but_keeps_only_sku_strings() -> None:
     llm = FakeJsonLlm(
         {

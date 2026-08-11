@@ -37,7 +37,6 @@ class LingxingGatewayClient:
     PAGE_PATH = "/lingxing/amzStaServer/openapi/inbound-plan/page"
     DETAIL_PATH = "/lingxing/amzStaServer/openapi/inbound-plan/detail"
     PACKING_ITEMS_PATH = "/lingxing/amzStaServer/openapi/inbound-packing/listPackingGroupItems"
-    PACKING_PATH = "/lingxing/amzStaServer/openapi/inbound-plan/listInboundPlanGroupPacking"
     TASK_PATH = "/lingxing/amzStaServer/openapi/task-plan/operate"
     PAGE_SIZE = 50
     DATE_TYPE = 1
@@ -91,30 +90,11 @@ class LingxingGatewayClient:
             stage="discovered",
         )
         discovered_group_id = self._required_text(discovered_group, "packingGroupId")
-        packing_data = self._post(
-            self.PACKING_PATH,
-            {
-                "sid": sid,
-                "inboundPlanId": inbound_plan_id,
-                "packingGroupIdList": [discovered_group_id],
-            },
-        )
-        verified_group = self._require_one_packing_group(
-            packing_data,
-            inbound_plan_id=inbound_plan_id,
-            stage="verified",
-        )
-        verified_group_id = self._required_text(verified_group, "packingGroupId")
-        if verified_group_id != discovered_group_id:
-            raise InvalidPackingGroupError(
-                f"Packing group mismatch for {inbound_plan_id}: "
-                f"discovered {discovered_group_id}, verified {verified_group_id}"
-            )
         return NewStaContext(
             inbound_plan_id=inbound_plan_id,
             inbound_plan_name=inbound_plan_name,
             sid=sid,
-            packing_group_id=verified_group_id,
+            packing_group_id=discovered_group_id,
             status=str(record.get("status") or "UNKNOWN"),
         )
 

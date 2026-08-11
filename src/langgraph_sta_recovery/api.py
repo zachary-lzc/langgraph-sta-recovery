@@ -92,6 +92,7 @@ async def _real_lifespan(application: FastAPI) -> AsyncIterator[None]:
             parser=parser,
             runtime=runtime,
             allow_database_writes=settings.allow_database_writes,
+            live_write_allowed_threads=settings.live_write_allowed_threads,
         )
         yield
 

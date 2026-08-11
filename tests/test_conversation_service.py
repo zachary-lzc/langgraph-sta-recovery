@@ -1,3 +1,4 @@
+from inspect import signature
 from pathlib import Path
 
 import pytest
@@ -274,6 +275,76 @@ def test_approve_is_blocked_when_writes_disabled(components) -> None:
     assert response.blocked is True
     assert "未执行" in response.text
     assert runtime.resumes == []
+
+
+def test_service_requires_an_explicit_live_write_thread_allowlist() -> None:
+    parameters = signature(RecoveryConversationService).parameters
+
+    assert "live_write_allowed_threads" in parameters
+
+
+def build_writable_service(
+    tmp_path: Path,
+    complete_draft: IssueIntakeDraft,
+    *,
+    allowed_threads: frozenset[str],
+):
+    store = ConversationStore(tmp_path / "writable-conversation.sqlite")
+    runtime = FakeGraphRuntime()
+    service = RecoveryConversationService(
+        store=store,
+        parser=FakeParser(complete_draft),
+        runtime=runtime,
+        allow_database_writes=True,
+        live_write_allowed_threads=allowed_threads,
+        thread_id_factory=lambda: "EX-1",
+    )
+    return service, runtime, store
+
+
+def test_approve_is_blocked_when_thread_is_not_allowlisted(
+    tmp_path: Path,
+    complete_draft: IssueIntakeDraft,
+) -> None:
+    service, runtime, store = build_writable_service(
+        tmp_path,
+        complete_draft,
+        allowed_threads=frozenset({"EX-OTHER"}),
+    )
+    runtime.states["EX-1"] = approval_result()
+
+    try:
+        response = service.handle_action("EX-1", action("evt-action"))
+    finally:
+        store.close()
+
+    assert response.blocked is True
+    assert "未获得真实数据库写入授权" in response.text
+    assert runtime.resumes == []
+
+
+def test_approve_resumes_only_allowlisted_thread(
+    tmp_path: Path,
+    complete_draft: IssueIntakeDraft,
+) -> None:
+    service, runtime, store = build_writable_service(
+        tmp_path,
+        complete_draft,
+        allowed_threads=frozenset({"EX-1"}),
+    )
+    runtime.states["EX-1"] = approval_result()
+
+    try:
+        service.handle_action("EX-1", action("evt-action"))
+    finally:
+        store.close()
+
+    assert runtime.resumes == [
+        (
+            "EX-1",
+            {"action": "approve", "comment": "", "approved_by": "user-1"},
+        )
+    ]
 
 
 def test_action_rejects_mismatched_snapshot_binding(components) -> None:

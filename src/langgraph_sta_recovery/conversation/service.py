@@ -59,12 +59,14 @@ class RecoveryConversationService:
         parser: IssueParser,
         runtime: GraphRuntime,
         allow_database_writes: bool,
+        live_write_allowed_threads: frozenset[str] | None = None,
         thread_id_factory: Callable[[], str] | None = None,
     ) -> None:
         self._store = store
         self._parser = parser
         self._runtime = runtime
         self._allow_database_writes = allow_database_writes
+        self._live_write_allowed_threads = live_write_allowed_threads or frozenset()
         self._thread_id_factory = thread_id_factory or _new_thread_id
         self._lock = threading.RLock()
 
@@ -185,11 +187,17 @@ class RecoveryConversationService:
 
         if action.action in {"approve", "revise", "reject"}:
             self._require_approval_binding(action, current, kind)
-            if action.action == "approve" and not self._allow_database_writes:
+            write_allowed = (
+                self._allow_database_writes
+                and thread_id in self._live_write_allowed_threads
+            )
+            if action.action == "approve" and not write_allowed:
                 return render_graph_result(
                     current,
                     event_id=action.event_id,
-                    text_override="当前环境已关闭数据库写入，本次批准未执行。",
+                    text_override=(
+                        "当前案件未获得真实数据库写入授权，本次批准未执行。"
+                    ),
                     blocked=True,
                 )
             resume_payload = {

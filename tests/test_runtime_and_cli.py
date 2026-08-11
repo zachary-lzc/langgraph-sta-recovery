@@ -51,6 +51,16 @@ def test_non_approval_resume_does_not_require_database_write_guard(tmp_path: Pat
     ensure_resume_is_safe(settings, action="reject", confirm_live_write=False)
 
 
+def test_live_write_thread_allowlist_is_trimmed_and_deduplicated(tmp_path: Path) -> None:
+    settings = RuntimeSettings(
+        _env_file=None,
+        **settings_values(tmp_path),
+        live_write_allowed_thread_ids=" EX-1,EX-2,EX-1 ",
+    )
+
+    assert settings.live_write_allowed_threads == frozenset({"EX-1", "EX-2"})
+
+
 def test_manual_resume_requires_current_operator() -> None:
     with pytest.raises(ValueError, match="--resumed-by"):
         cli_module.ensure_manual_resume_has_operator(

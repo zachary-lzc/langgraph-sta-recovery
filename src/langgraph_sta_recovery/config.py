@@ -36,6 +36,17 @@ class RuntimeSettings(BaseSettings):
     api_host: str = "127.0.0.1"
     api_port: int = 8091
     allow_database_writes: bool = False
+    live_write_allowed_thread_ids: str = ""
+
+    @property
+    def live_write_allowed_threads(self) -> frozenset[str]:
+        """Return normalized case ids that may cross the live-write gate."""
+
+        return frozenset(
+            item.strip()
+            for item in self.live_write_allowed_thread_ids.split(",")
+            if item.strip()
+        )
 
 
 def load_runtime_settings() -> RuntimeSettings:

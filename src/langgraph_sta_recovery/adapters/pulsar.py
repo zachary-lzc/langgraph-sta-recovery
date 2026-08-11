@@ -8,18 +8,24 @@ from pulsar.schema import Array, Integer, JsonSchema, Long, Record, String, Stri
 from langgraph_sta_recovery.schemas import PublishedMessage
 
 
-class ShipmentTaskStatusCheckRecord(Record):
+class ShipmentTaskStatusCheckDTO(Record):
     """Python schema matching Java ``ShipmentTaskStatusCheckDTO``."""
 
-    taskId = String(required=False)
-    inboundPlanId = String(required=False)
-    sid = Long(required=False)
-    inboundPlanName = String(required=False)
-    packingGroupId = String(required=False)
-    wavePickingNo = String(required=False)
-    retryCount = Integer(default=0)
-    businessType = Integer(default=0)
-    shipmentIds = Array(String(), required=False)
+    _avro_namespace = "com.github.jongio.storage.dto"
+    _sorted_fields = True
+
+    taskId = String(required_default=True)
+    inboundPlanId = String(required_default=True)
+    sid = Long(required_default=True)
+    inboundPlanName = String(required_default=True)
+    packingGroupId = String(required_default=True)
+    wavePickingNo = String(required_default=True)
+    retryCount = Integer(default=0, required=True)
+    businessType = Integer(default=0, required=True)
+    shipmentIds = Array(String(), required_default=True)
+
+
+ShipmentTaskStatusCheckRecord = ShipmentTaskStatusCheckDTO
 
 
 def build_upload_message(wave_picking_no: str) -> str:

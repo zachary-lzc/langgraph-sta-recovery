@@ -1,6 +1,7 @@
 from langgraph_sta_recovery.adapters import pulsar as pulsar_adapter
 from langgraph_sta_recovery.adapters.pulsar import (
     PulsarEventPublisher,
+    ShipmentTaskStatusCheckRecord,
     build_delivery_message,
     build_upload_message,
 )
@@ -22,6 +23,38 @@ def test_delivery_message_matches_java_dto() -> None:
         "businessType": 0,
         "shipmentIds": None,
     }
+
+
+def test_delivery_schema_matches_registered_java_dto() -> None:
+    schema = ShipmentTaskStatusCheckRecord.schema()
+
+    assert schema["name"] == "ShipmentTaskStatusCheckDTO"
+    assert schema["namespace"] == "com.github.jongio.storage.dto"
+    assert [field["name"] for field in schema["fields"]] == [
+        "businessType",
+        "inboundPlanId",
+        "inboundPlanName",
+        "packingGroupId",
+        "retryCount",
+        "shipmentIds",
+        "sid",
+        "taskId",
+        "wavePickingNo",
+    ]
+
+    fields = {field["name"]: field for field in schema["fields"]}
+    assert fields["businessType"] == {"name": "businessType", "type": "int"}
+    assert fields["retryCount"] == {"name": "retryCount", "type": "int"}
+    for name in {
+        "inboundPlanId",
+        "inboundPlanName",
+        "packingGroupId",
+        "shipmentIds",
+        "sid",
+        "taskId",
+        "wavePickingNo",
+    }:
+        assert fields[name]["default"] is None
 
 
 def test_pulsar_connection_is_lazy_until_first_publish(monkeypatch) -> None:

@@ -7,7 +7,7 @@ import re
 from dataclasses import dataclass
 from datetime import UTC, date, datetime, time, timedelta
 from enum import StrEnum
-from urllib.parse import quote
+from urllib.parse import quote, urlsplit
 from zoneinfo import ZoneInfo
 
 SHANGHAI = ZoneInfo("Asia/Shanghai")
@@ -111,6 +111,16 @@ def build_langfuse_session_url(
     """Build a secret-free Langfuse Session URL for one Graph thread."""
 
     if not viewer_base_url or not project_id or not thread_id.strip():
+        return None
+    parsed = urlsplit(viewer_base_url)
+    if (
+        parsed.scheme not in {"http", "https"}
+        or parsed.hostname is None
+        or parsed.username is not None
+        or parsed.password is not None
+        or parsed.query
+        or parsed.fragment
+    ):
         return None
     base = viewer_base_url.rstrip("/")
     return (

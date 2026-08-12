@@ -142,3 +142,11 @@ def test_langfuse_session_url_is_encoded_and_requires_viewer_configuration() -> 
         )
         is None
     )
+    assert (
+        build_langfuse_session_url(
+            viewer_base_url="http://user:password@127.0.0.1:3000",
+            project_id="sta-recovery",
+            thread_id="EX-1",
+        )
+        is None
+    )

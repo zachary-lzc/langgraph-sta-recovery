@@ -599,3 +599,16 @@ def test_history_list_and_single_sta_case_cover_whole_system(
         assert store.query_audit_count() == 2
     finally:
         store.close()
+
+
+def test_case_list_rejects_malformed_cursor(components) -> None:
+    service, _, _ = components
+
+    with pytest.raises(ValueError, match="cursor"):
+        service.list_cases(
+            start_utc=None,
+            end_utc=None,
+            stage=None,
+            limit=20,
+            cursor="a",
+        )

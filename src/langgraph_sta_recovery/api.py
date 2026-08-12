@@ -2,7 +2,7 @@
 
 from collections.abc import AsyncIterator
 from contextlib import AsyncExitStack, asynccontextmanager
-from datetime import datetime
+from datetime import UTC, datetime
 
 from fastapi import FastAPI, HTTPException, Query, Request
 from fastapi.responses import JSONResponse
@@ -84,8 +84,8 @@ def create_app(
         from_value: str | None = Query(default=None, alias="from"),
         to_value: str | None = Query(default=None, alias="to"),
     ):
-        _validate_range(from_value, to_value)
-        return _service(request).case_statistics(from_value, to_value)
+        start_utc, end_utc = _normalize_range(from_value, to_value)
+        return _service(request).case_statistics(start_utc, end_utc)
 
     @application.get(
         "/api/v1/cases",
@@ -99,11 +99,11 @@ def create_app(
         cursor: str | None = Query(default=None),
         limit: int = Query(default=20, ge=1, le=100),
     ):
-        _validate_range(from_value, to_value)
+        start_utc, end_utc = _normalize_range(from_value, to_value)
         try:
             return _service(request).list_cases(
-                start_utc=from_value,
-                end_utc=to_value,
+                start_utc=start_utc,
+                end_utc=end_utc,
                 stage=stage,
                 limit=limit,
                 cursor=cursor,
@@ -162,7 +162,10 @@ def _service(request: Request) -> RecoveryConversationService:
     return request.app.state.conversation_service
 
 
-def _validate_range(start: str | None, end: str | None) -> None:
+def _normalize_range(
+    start: str | None,
+    end: str | None,
+) -> tuple[str | None, str | None]:
     try:
         start_value = datetime.fromisoformat(start) if start else None
         end_value = datetime.fromisoformat(end) if end else None
@@ -174,6 +177,10 @@ def _validate_range(start: str | None, end: str | None) -> None:
         raise HTTPException(status_code=422, detail="Invalid UTC time range")
     if start_value is not None and end_value is not None and start_value >= end_value:
         raise HTTPException(status_code=422, detail="Invalid UTC time range")
+    return (
+        start_value.astimezone(UTC).isoformat() if start_value else None,
+        end_value.astimezone(UTC).isoformat() if end_value else None,
+    )
 
 
 app = create_app()

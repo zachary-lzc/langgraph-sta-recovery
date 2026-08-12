@@ -215,6 +215,26 @@ def test_case_statistics_endpoint_uses_utc_half_open_range() -> None:
     )
 
 
+def test_case_statistics_normalizes_offset_range_to_utc() -> None:
+    service = FakeService()
+    client = TestClient(create_app(service=service))
+
+    response = client.get(
+        "/api/v1/cases/statistics",
+        params={
+            "from": "2026-08-01T08:00:00+08:00",
+            "to": "2026-09-01T08:00:00+08:00",
+        },
+    )
+
+    assert response.status_code == 200
+    assert service.case_queries[0] == (
+        "statistics",
+        "2026-08-01T00:00:00+00:00",
+        "2026-09-01T00:00:00+00:00",
+    )
+
+
 def test_case_list_endpoint_is_paginated_and_safe() -> None:
     service = FakeService()
     client = TestClient(create_app(service=service))

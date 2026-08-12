@@ -70,10 +70,12 @@ def request_approval(
             goto="collect_repair_evidence",
         )
     if action == "reject":
+        operator = str(decision.get("operator") or state.get("submitted_by") or "system").strip()
         return Command(
             update={
                 "approval_status": ApprovalStatus.REJECTED.value,
                 "approval_comment": comment,
+                "terminal_by": operator,
                 "audit_events": [
                     {"event": "repair_plan_rejected", "details": {"comment": comment}}
                 ],
@@ -142,6 +144,8 @@ def request_manual_intervention(
                     "warehouse confirmation must be completed or not_started"
                 )
             update["warehouse_operation_status"] = status.value
+            if status is WarehouseOperationStatus.NOT_STARTED:
+                update["terminal_by"] = operator
         return Command(
             update=update,
             goto="collect_repair_evidence" if state.get("new_sta") else "validate_request",
@@ -155,6 +159,7 @@ def request_manual_intervention(
                 "pending_question": None,
                 "manual_reason_code": None,
                 "error": None,
+                "terminal_by": operator,
                 "audit_events": [
                     {
                         "event": "manual_termination_requested",

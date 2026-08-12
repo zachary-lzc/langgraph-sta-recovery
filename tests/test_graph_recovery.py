@@ -48,6 +48,8 @@ def test_upload_resume_triggers_delivery_then_completes(fakes, valid_input, conf
 
     assert final["workflow_stage"] == "completed"
     assert final["terminal_reason"] == "sta_recovery_completed"
+    assert final["terminal_at"].endswith("+00:00")
+    assert final["terminal_by"] == "system"
 
 
 def test_old_non_empty_fba_mapping_does_not_count_as_new_match(

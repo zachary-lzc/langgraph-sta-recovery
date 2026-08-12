@@ -92,9 +92,9 @@ def _content_for(
             ResponseAction(id="check", label="检查进度", style="primary")
         ]
     if stage == "completed":
-        return "STA 异常恢复流程已完成。", []
+        return "STA 异常恢复流程已完成，案件已关闭。", []
     if stage == "cancelled":
-        return "STA 异常恢复流程已取消。", []
+        return "STA 异常恢复流程已取消，案件已关闭。", []
     return str(payload.get("error") or "STA 异常恢复流程已更新。"), []
 
 

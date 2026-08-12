@@ -18,6 +18,10 @@ class StaRecoveryState(TypedDict, total=False):
     exception_id: str
     tenant_id: str
     submitted_by: str
+    channel: str
+    app_code: str
+    chat_id: str
+    created_at: str
     old_sta_name: str
     new_sta_name: str
     target_skus: list[str]
@@ -65,5 +69,7 @@ class StaRecoveryState(TypedDict, total=False):
     pending_question: str | None
     manual_reason_code: str | None
     terminal_reason: str | None
+    terminal_at: str | None
+    terminal_by: str | None
     error: str | None
     audit_events: Annotated[list[dict[str, Any]], append_items]

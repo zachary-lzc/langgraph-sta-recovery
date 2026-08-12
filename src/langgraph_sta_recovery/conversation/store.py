@@ -218,6 +218,24 @@ class ConversationStore:
             ).fetchone()
         return None if row is None else self._case_from_row(row)
 
+    def find_case_by_sta_name(self, sta_name: str) -> RecoveryCaseRecord | None:
+        """Return the newest case that references an exact old or new STA name."""
+
+        normalized = sta_name.strip()
+        if not normalized:
+            return None
+        with self._lock:
+            row = self._connection.execute(
+                """
+                SELECT * FROM recovery_case
+                WHERE old_sta_name = ? OR new_sta_name = ?
+                ORDER BY created_at DESC, thread_id DESC
+                LIMIT 1
+                """,
+                (normalized, normalized),
+            ).fetchone()
+        return None if row is None else self._case_from_row(row)
+
     def case_statistics(self, start_utc: str | None, end_utc: str | None) -> CaseStatistics:
         where, parameters = self._range_filter(start_utc, end_utc)
         with self._lock:

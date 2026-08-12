@@ -23,6 +23,14 @@ _SENSITIVE_ATTRIBUTE_PARTS = (
     "exception.message",
     "exception.stacktrace",
 )
+_SAFE_STRUCTURAL_METADATA_ATTRIBUTES = frozenset(
+    {
+        # Langfuse needs these non-business values to rebuild the Agent Graph.
+        # All other metadata remains hidden by default.
+        "langfuse.observation.metadata.langgraph_node",
+        "langfuse.observation.metadata.langgraph_step",
+    }
+)
 
 
 def mask_span_attributes(attributes: Mapping[str, Any]) -> dict[str, str]:
@@ -31,7 +39,8 @@ def mask_span_attributes(attributes: Mapping[str, Any]) -> dict[str, str]:
     return {
         key: _REDACTED
         for key in attributes
-        if any(part in key.lower() for part in _SENSITIVE_ATTRIBUTE_PARTS)
+        if key.lower() not in _SAFE_STRUCTURAL_METADATA_ATTRIBUTES
+        and any(part in key.lower() for part in _SENSITIVE_ATTRIBUTE_PARTS)
     }
 
 

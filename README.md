@@ -445,10 +445,14 @@ nohup uv run sta-recovery serve > .data/sta-recovery.log 2>&1 &
 curl http://127.0.0.1:8091/api/v1/observability
 ```
 
-从飞书新建异常案件，完成人工仓库状态确认或审批，再点击历史查询卡片中的“查看执行链路”，或进入 Langfuse 的 Traces / Sessions 视图按 `thread_id` 查询。Agent Graph 应展示实际 Node 路径；同一 Session
-下能看到初始运行和后续恢复。默认 masker 会在 OTEL 导出阶段隐藏 inputs、outputs、
-prompt、message、SQL/statement、metadata 和异常正文，但保留 Node 名、层级、耗时、
-异常类型和案件 Session 关联。
+从飞书新建异常案件，完成人工仓库状态确认或审批，再点击历史查询卡片中的
+“查看执行链路”，或进入 Langfuse 的 Traces / Sessions 视图按 `thread_id` 查询。
+Agent Graph 应展示实际 Node 路径；`Aggregated` 用于观察业务图结构，`Expanded`
+用于查看本次调用的完整执行顺序。同一 Session 下能看到初始运行和后续恢复。
+默认 masker 会在 OTEL 导出阶段隐藏 inputs、outputs、prompt、message、
+SQL/statement、业务 metadata 和异常正文，只放行 Agent Graph 重建所需的
+`langgraph_node`、`langgraph_step`，并保留 Node 名、层级、耗时、异常类型和案件
+Session 关联。
 
 完整调研与平台边界见
 [观测平台调研](docs/observability-platform-evaluation.md)。Trace 是诊断副本，SQLite

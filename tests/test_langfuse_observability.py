@@ -50,19 +50,25 @@ def test_default_span_mask_removes_business_payload_but_keeps_node_identity() ->
     replacements = mask_span_attributes(
         {
             "langfuse.observation.name": "build_sql_preview",
+            "langfuse.observation.metadata.langgraph_node": "build_sql_preview",
+            "langfuse.observation.metadata.langgraph_step": 6,
             "input.value": '{"old_sta_name":"RP-SECRET","sku":"SKU-SECRET"}',
             "output.value": '{"sql":"DELETE FROM secret_table"}',
             "langfuse.observation.metadata": '{"approval_comment":"secret"}',
+            "langfuse.observation.metadata.thread_id": "CASE-SECRET",
             "exception.type": "RepositoryError",
             "exception.message": "database row contained RP-SECRET",
         }
     )
 
     assert "langfuse.observation.name" not in replacements
+    assert "langfuse.observation.metadata.langgraph_node" not in replacements
+    assert "langfuse.observation.metadata.langgraph_step" not in replacements
     assert "exception.type" not in replacements
     assert replacements["input.value"] == "[REDACTED]"
     assert replacements["output.value"] == "[REDACTED]"
     assert replacements["langfuse.observation.metadata"] == "[REDACTED]"
+    assert replacements["langfuse.observation.metadata.thread_id"] == "[REDACTED]"
     assert replacements["exception.message"] == "[REDACTED]"
     assert "RP-SECRET" not in repr(replacements)
 

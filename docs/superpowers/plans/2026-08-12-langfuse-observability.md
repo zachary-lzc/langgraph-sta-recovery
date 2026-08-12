@@ -8,6 +8,8 @@
 
 **技术栈：** Python 3.11+、LangGraph、Langfuse Python SDK、FastAPI、Pydantic Settings、pytest。
 
+**实现状态（2026-08-12）：** 本计划已完成。常驻服务通过 LangGraph callback 记录节点轨迹，以 `thread_id` 作为 Langfuse Session；输入输出默认脱敏，`inspect` 不产生 Trace。后续的案件生命周期与历史查询能力已增加安全 Session 链接，详见 [案件生命周期与历史查询设计](../specs/2026-08-12-case-lifecycle-history-query-design.md)。Langfuse 仍是诊断副本，不承担 checkpoint、业务统计或审计事实来源。
+
 ---
 
 ### 任务 1：依赖、配置和脱敏契约

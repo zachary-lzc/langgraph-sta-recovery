@@ -1,5 +1,7 @@
 # STA 案件生命周期与历史查询设计
 
+> 实现状态（2026-08-12）：已完成代码与自动化测试，真实飞书消息展示仍需在 Java 服务加载对应提交后验收。LangGraph checkpoint 是案件事实来源，`recovery_case` 仅作为可重建查询索引。
+
 ## 1. 背景与目标
 
 当前飞书会话以 `channel + app_code + chat_id + sender_id` 关联一个

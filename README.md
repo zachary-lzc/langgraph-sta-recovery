@@ -126,8 +126,31 @@ curl http://127.0.0.1:8091/health
 - `POST /api/v1/conversations/messages`：接收飞书文本，创建或恢复当前对话。
 - `POST /api/v1/cases/{thread_id}/actions`：处理仓库状态确认、查看 SQL、批准、修改、拒绝、检查进度或终止。
 - `GET /api/v1/cases/{thread_id}`：查看安全摘要，不返回完整 State、连接信息或密钥。
+- `GET /api/v1/cases/statistics?from=&to=`：按案件创建时间统计受理、完成、取消和处理中数量。
+- `GET /api/v1/cases?from=&to=&stage=&cursor=&limit=`：按游标分页查询安全案件摘要。
 
 飞书回调仍由 `yipeng-feishu-app` 的 `/api/feishu/sta-recovery` 承接。Java 服务负责飞书验签、`event_id` 幂等、异步分发和卡片呈现；Python 服务负责自然语言 intake、LangGraph checkpoint 和业务流程恢复。同一飞书用户在同一会话中的后续回答会映射到同一个 `thread_id`。
+
+案件进入 `completed` 或 `cancelled` 后，服务会按 `thread_id` 解除全部飞书会话绑定。若进程曾在写入终态 checkpoint 后、解绑前退出，下一条消息会先检查 checkpoint 并自动清理旧绑定，因此新的异常不会继续联想已经结束的案件。
+
+飞书支持不触发 Graph 的只读历史查询，例如：
+
+```text
+今天处理了多少条
+查看最近 90 天处理记录
+2026-07-01 到 2026-08-12 的处理记录
+STA 异常恢复系统的全部案件
+查看案件 EX-...
+```
+
+自然日按 `Asia/Shanghai` 计算，统计口径是范围内创建的唯一案件及其当前状态。记录回复最多展示最近 10 条；配置 Langfuse Viewer 后，每条案件会附带“查看执行链路”按钮。历史查询不会调用 LLM、不会创建或恢复 Graph，也不会改变当前活动案件。
+
+已有 checkpoint 可以安全补录到查询索引。命令只读取 checkpoint SQLite，并写入 conversation SQLite，不会连接或修改 MySQL、领星和 Pulsar：
+
+```bash
+uv run sta-recovery reconcile-case-index --dry-run
+uv run sta-recovery reconcile-case-index --apply
+```
 
 默认联调必须保持 `ALLOW_DATABASE_WRITES=false`。受控真实验证时，只有同时设置 `ALLOW_DATABASE_WRITES=true`，并把目标案件的完整 `thread_id` 写入 `LIVE_WRITE_ALLOWED_THREAD_IDS`，飞书批准才会恢复 Graph。允许列表使用逗号分隔；不在列表中的案件即使全局开关开启也会被拒绝。验证结束后必须清空允许列表并恢复全局开关。
 
@@ -398,6 +421,8 @@ LANGFUSE_PUBLIC_KEY=替换为本地项目公钥
 LANGFUSE_SECRET_KEY=替换为本地项目密钥
 LANGFUSE_BASE_URL=http://127.0.0.1:3000
 LANGFUSE_TRACING_ENVIRONMENT=development
+LANGFUSE_PROJECT_ID=替换为 Langfuse project id
+LANGFUSE_VIEWER_BASE_URL=http://127.0.0.1:3000
 ```
 
 常驻启动方式不变：
@@ -420,8 +445,7 @@ nohup uv run sta-recovery serve > .data/sta-recovery.log 2>&1 &
 curl http://127.0.0.1:8091/api/v1/observability
 ```
 
-从飞书新建异常案件，完成人工仓库状态确认或审批，再进入 Langfuse 的 Traces / Sessions
-视图，按卡片中的案件 `thread_id` 查询。Agent Graph 应展示实际 Node 路径；同一 Session
+从飞书新建异常案件，完成人工仓库状态确认或审批，再点击历史查询卡片中的“查看执行链路”，或进入 Langfuse 的 Traces / Sessions 视图按 `thread_id` 查询。Agent Graph 应展示实际 Node 路径；同一 Session
 下能看到初始运行和后续恢复。默认 masker 会在 OTEL 导出阶段隐藏 inputs、outputs、
 prompt、message、SQL/statement、metadata 和异常正文，但保留 Node 名、层级、耗时、
 异常类型和案件 Session 关联。

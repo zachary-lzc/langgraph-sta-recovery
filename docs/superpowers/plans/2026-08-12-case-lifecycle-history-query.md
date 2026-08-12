@@ -8,6 +8,8 @@
 
 **技术栈：** Python 3.11、LangGraph、SQLite、FastAPI、Pydantic、Typer、pytest、Java 8、Spring Boot、Fastjson2、JUnit 5、Mockito。
 
+**执行结果（2026-08-12）：** 任务 1–6 已实现并完成自动化与本地只读验收。现有 2 个 checkpoint 已补录到案件索引，再次 dry-run 均为 unchanged；8091 已返回全系统统计、分页记录及 Langfuse Session 链接。Java 飞书入口已通过模块测试，真实群聊卡片需在 Java 服务加载对应提交后进行最终人工验收。
+
 ---
 
 ## 文件结构

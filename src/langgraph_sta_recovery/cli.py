@@ -13,6 +13,8 @@ from langgraph_sta_recovery.adapters.mysql import (
     initialize_execution_schema,
 )
 from langgraph_sta_recovery.config import RuntimeSettings, load_runtime_settings
+from langgraph_sta_recovery.conversation.reconcile import reconcile_case_index
+from langgraph_sta_recovery.conversation.store import ConversationStore
 from langgraph_sta_recovery.graph import build_graph
 from langgraph_sta_recovery.runtime import open_runtime_resources, open_sqlite_checkpointer
 from langgraph_sta_recovery.schemas import RepairMode, WarehouseOperationStatus
@@ -216,6 +218,24 @@ def db_init(
     finally:
         repository.engine.dispose()
     typer.echo("Initialized langgraph_sta_recovery_execution.")
+
+
+@app.command("reconcile-case-index")
+def reconcile_case_index_command(
+    dry_run: Annotated[bool, typer.Option("--dry-run")] = False,
+    apply: Annotated[bool, typer.Option("--apply")] = False,
+) -> None:
+    """Backfill the query-only case index from durable local checkpoints."""
+
+    if dry_run and apply:
+        raise typer.BadParameter("choose either --dry-run or --apply")
+    settings = load_runtime_settings()
+    with (
+        open_sqlite_checkpointer(settings.checkpoint_db_path) as checkpointer,
+        ConversationStore(settings.conversation_db_path) as store,
+    ):
+        report = reconcile_case_index(checkpointer, store, apply=apply)
+    _print_result(report.__dict__)
 
 
 @app.command()

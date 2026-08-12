@@ -2,13 +2,16 @@
 
 from collections.abc import AsyncIterator
 from contextlib import AsyncExitStack, asynccontextmanager
+from datetime import datetime
 
-from fastapi import FastAPI, Request
+from fastapi import FastAPI, HTTPException, Query, Request
 from fastapi.responses import JSONResponse
 
 from langgraph_sta_recovery.config import load_runtime_settings
 from langgraph_sta_recovery.conversation.intake import ProductionIssueParser
 from langgraph_sta_recovery.conversation.models import (
+    CaseListResponse,
+    CaseStatisticsResponse,
     ConversationAction,
     ConversationMessage,
     ConversationResponse,
@@ -72,6 +75,42 @@ def create_app(
     def receive_message(request: Request, message: ConversationMessage):
         return _service(request).handle_message(message)
 
+    @application.get(
+        "/api/v1/cases/statistics",
+        response_model=CaseStatisticsResponse,
+    )
+    def case_statistics(
+        request: Request,
+        from_value: str | None = Query(default=None, alias="from"),
+        to_value: str | None = Query(default=None, alias="to"),
+    ):
+        _validate_range(from_value, to_value)
+        return _service(request).case_statistics(from_value, to_value)
+
+    @application.get(
+        "/api/v1/cases",
+        response_model=CaseListResponse,
+    )
+    def list_cases(
+        request: Request,
+        from_value: str | None = Query(default=None, alias="from"),
+        to_value: str | None = Query(default=None, alias="to"),
+        stage: str | None = Query(default=None),
+        cursor: str | None = Query(default=None),
+        limit: int = Query(default=20, ge=1, le=100),
+    ):
+        _validate_range(from_value, to_value)
+        try:
+            return _service(request).list_cases(
+                start_utc=from_value,
+                end_utc=to_value,
+                stage=stage,
+                limit=limit,
+                cursor=cursor,
+            )
+        except ValueError as exc:
+            raise HTTPException(status_code=422, detail="Invalid case query") from exc
+
     @application.post(
         "/api/v1/cases/{thread_id}/actions",
         response_model=ConversationResponse,
@@ -109,12 +148,32 @@ async def _real_lifespan(application: FastAPI) -> AsyncIterator[None]:
             runtime=runtime,
             allow_database_writes=settings.allow_database_writes,
             live_write_allowed_threads=settings.live_write_allowed_threads,
+            langfuse_viewer_base_url=(
+                str(settings.langfuse_viewer_base_url)
+                if settings.langfuse_viewer_base_url
+                else None
+            ),
+            langfuse_project_id=settings.langfuse_project_id,
         )
         yield
 
 
 def _service(request: Request) -> RecoveryConversationService:
     return request.app.state.conversation_service
+
+
+def _validate_range(start: str | None, end: str | None) -> None:
+    try:
+        start_value = datetime.fromisoformat(start) if start else None
+        end_value = datetime.fromisoformat(end) if end else None
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail="Invalid UTC time range") from exc
+    if start_value is not None and start_value.tzinfo is None:
+        raise HTTPException(status_code=422, detail="Invalid UTC time range")
+    if end_value is not None and end_value.tzinfo is None:
+        raise HTTPException(status_code=422, detail="Invalid UTC time range")
+    if start_value is not None and end_value is not None and start_value >= end_value:
+        raise HTTPException(status_code=422, detail="Invalid UTC time range")
 
 
 app = create_app()

@@ -1,5 +1,7 @@
 """Application service that maps channel messages to durable LangGraph threads."""
 
+import base64
+import json
 import threading
 import uuid
 from collections.abc import Callable, Mapping
@@ -17,6 +19,9 @@ from langgraph_sta_recovery.conversation.intake import (
     classify_warehouse_answer,
 )
 from langgraph_sta_recovery.conversation.models import (
+    CaseListResponse,
+    CaseStatisticsResponse,
+    CaseSummary,
     ConversationAction,
     ConversationMessage,
     ConversationResponse,
@@ -146,6 +151,48 @@ class RecoveryConversationService:
         return render_graph_result(
             self._runtime.inspect(thread_id),
             event_id=f"inspect:{thread_id}",
+        )
+
+    def case_statistics(
+        self,
+        start_utc: str | None,
+        end_utc: str | None,
+    ) -> CaseStatisticsResponse:
+        statistics = self._store.case_statistics(start_utc, end_utc)
+        return CaseStatisticsResponse(
+            range_start=start_utc,
+            range_end=end_utc,
+            total=statistics.total,
+            completed=statistics.completed,
+            cancelled=statistics.cancelled,
+            in_progress=statistics.in_progress,
+            terminal=statistics.terminal,
+        )
+
+    def list_cases(
+        self,
+        *,
+        start_utc: str | None,
+        end_utc: str | None,
+        stage: str | None,
+        limit: int,
+        cursor: str | None,
+    ) -> CaseListResponse:
+        decoded_cursor = _decode_cursor(cursor) if cursor else None
+        records = self._store.list_cases(
+            start_utc=start_utc,
+            end_utc=end_utc,
+            stage=stage,
+            limit=limit,
+            cursor=decoded_cursor,
+        )
+        next_cursor = None
+        if len(records) == limit:
+            last = records[-1]
+            next_cursor = _encode_cursor(last.created_at, last.thread_id)
+        return CaseListResponse(
+            items=[CaseSummary.model_validate(_case_summary(record)) for record in records],
+            next_cursor=next_cursor,
         )
 
     def _start_or_collect(self, message, key, session) -> ConversationResponse:
@@ -535,3 +582,22 @@ def _case_summary(record: RecoveryCaseRecord) -> dict[str, Any]:
         "updated_at": record.updated_at,
         "terminal_at": record.terminal_at,
     }
+
+
+def _encode_cursor(created_at: str, thread_id: str) -> str:
+    raw = json.dumps([created_at, thread_id], separators=(",", ":")).encode()
+    return base64.urlsafe_b64encode(raw).decode().rstrip("=")
+
+
+def _decode_cursor(cursor: str) -> tuple[str, str]:
+    try:
+        padding = "=" * (-len(cursor) % 4)
+        values = json.loads(base64.urlsafe_b64decode(cursor + padding))
+        if not isinstance(values, list) or len(values) != 2:
+            raise ValueError
+        created_at, thread_id = (str(value).strip() for value in values)
+        if not created_at or not thread_id:
+            raise ValueError
+        return created_at, thread_id
+    except (ValueError, TypeError, json.JSONDecodeError) as exc:
+        raise ValueError("invalid case pagination cursor") from exc

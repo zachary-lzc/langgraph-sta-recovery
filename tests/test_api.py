@@ -1,7 +1,11 @@
 from fastapi.testclient import TestClient
 
 from langgraph_sta_recovery.api import create_app
-from langgraph_sta_recovery.conversation.models import ConversationResponse
+from langgraph_sta_recovery.conversation.models import (
+    CaseListResponse,
+    CaseStatisticsResponse,
+    ConversationResponse,
+)
 from langgraph_sta_recovery.conversation.service import (
     ConversationConflictError,
     ConversationNotFoundError,
@@ -33,6 +37,7 @@ class FakeService:
         self.action_error: Exception | None = None
         self.messages = []
         self.actions = []
+        self.case_queries = []
 
     def handle_message(self, message):
         if self.message_error:
@@ -68,6 +73,36 @@ class FakeService:
             stage="approval",
             interrupt_kind="approval",
             text="等待审批",
+        )
+
+    def case_statistics(self, start_utc, end_utc):
+        self.case_queries.append(("statistics", start_utc, end_utc))
+        return CaseStatisticsResponse(
+            range_start=start_utc,
+            range_end=end_utc,
+            total=3,
+            completed=1,
+            cancelled=1,
+            in_progress=1,
+            terminal=2,
+        )
+
+    def list_cases(self, *, start_utc, end_utc, stage, limit, cursor):
+        self.case_queries.append(("list", start_utc, end_utc, stage, limit, cursor))
+        return CaseListResponse(
+            items=[
+                {
+                    "thread_id": "EX-1",
+                    "old_sta_name": "OLD-STA",
+                    "new_sta_name": "NEW-STA",
+                    "repair_mode": "full_sta_migration",
+                    "stage": "completed",
+                    "created_at": "2026-08-12T01:00:00+00:00",
+                    "updated_at": "2026-08-12T02:00:00+00:00",
+                    "terminal_at": "2026-08-12T02:00:00+00:00",
+                }
+            ],
+            next_cursor="opaque-next",
         )
 
 
@@ -157,3 +192,61 @@ def test_validation_error_does_not_reach_service() -> None:
 
     assert response.status_code == 422
     assert service.messages == []
+
+
+def test_case_statistics_endpoint_uses_utc_half_open_range() -> None:
+    service = FakeService()
+    client = TestClient(create_app(service=service))
+
+    response = client.get(
+        "/api/v1/cases/statistics",
+        params={
+            "from": "2026-08-01T00:00:00+00:00",
+            "to": "2026-09-01T00:00:00+00:00",
+        },
+    )
+
+    assert response.status_code == 200
+    assert response.json()["total"] == 3
+    assert service.case_queries[0] == (
+        "statistics",
+        "2026-08-01T00:00:00+00:00",
+        "2026-09-01T00:00:00+00:00",
+    )
+
+
+def test_case_list_endpoint_is_paginated_and_safe() -> None:
+    service = FakeService()
+    client = TestClient(create_app(service=service))
+
+    response = client.get(
+        "/api/v1/cases",
+        params={"stage": "completed", "limit": 20, "cursor": "opaque-current"},
+    )
+
+    assert response.status_code == 200
+    assert response.json()["items"][0]["thread_id"] == "EX-1"
+    assert response.json()["next_cursor"] == "opaque-next"
+    assert "sql" not in response.text.lower()
+    assert service.case_queries[0] == (
+        "list",
+        None,
+        None,
+        "completed",
+        20,
+        "opaque-current",
+    )
+
+
+def test_case_statistics_rejects_reversed_range() -> None:
+    client = TestClient(create_app(service=FakeService()))
+
+    response = client.get(
+        "/api/v1/cases/statistics",
+        params={
+            "from": "2026-09-01T00:00:00+00:00",
+            "to": "2026-08-01T00:00:00+00:00",
+        },
+    )
+
+    assert response.status_code == 422

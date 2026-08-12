@@ -6,6 +6,7 @@ from typer.testing import CliRunner
 from langgraph_sta_recovery import cli as cli_module
 from langgraph_sta_recovery.cli import app, ensure_resume_is_safe
 from langgraph_sta_recovery.config import RuntimeSettings
+from langgraph_sta_recovery.conversation.store import ConversationStore
 from langgraph_sta_recovery.graph import build_graph
 from langgraph_sta_recovery.runtime import open_sqlite_checkpointer
 
@@ -90,6 +91,37 @@ def test_cli_help_never_requires_dotenv() -> None:
     assert "db-init" in result.stdout
     assert "demo" in result.stdout
     assert "serve" in result.stdout
+    assert "reconcile-case-index" in result.stdout
+
+
+def test_reconcile_cli_defaults_to_dry_run_and_apply_is_explicit(
+    tmp_path: Path,
+    monkeypatch,
+    fakes,
+    valid_input,
+) -> None:
+    settings = RuntimeSettings(
+        _env_file=None,
+        **settings_values(tmp_path),
+        conversation_db_path=tmp_path / "conversations.sqlite",
+    )
+    with open_sqlite_checkpointer(settings.checkpoint_db_path) as checkpointer:
+        graph = build_graph(services=fakes.services, checkpointer=checkpointer)
+        graph.invoke(valid_input, config={"configurable": {"thread_id": "EX-1"}})
+    monkeypatch.setattr(cli_module, "load_runtime_settings", lambda: settings)
+
+    dry_run = CliRunner().invoke(app, ["reconcile-case-index", "--dry-run"])
+    with ConversationStore(settings.conversation_db_path) as store:
+        assert store.get_case("EX-1") is None
+
+    applied = CliRunner().invoke(app, ["reconcile-case-index", "--apply"])
+    with ConversationStore(settings.conversation_db_path) as store:
+        assert store.get_case("EX-1") is not None
+
+    assert dry_run.exit_code == 0
+    assert '"mode": "dry-run"' in dry_run.stdout
+    assert applied.exit_code == 0
+    assert '"mode": "apply"' in applied.stdout
 
 
 def test_demo_help_registers_long_running_console_without_dotenv() -> None:

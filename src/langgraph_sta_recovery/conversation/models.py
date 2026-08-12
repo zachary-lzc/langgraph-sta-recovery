@@ -88,3 +88,35 @@ class ConversationResponse(BaseModel):
     actions: list[ResponseAction] = Field(default_factory=list)
     links: list[ResponseLink] = Field(default_factory=list)
     blocked: bool = False
+
+
+class CaseSummary(BaseModel):
+    """A safe history row without Graph State, SQL, or business details."""
+
+    thread_id: str
+    old_sta_name: str
+    new_sta_name: str
+    repair_mode: str
+    stage: str
+    created_at: str
+    updated_at: str
+    terminal_at: str | None = None
+
+
+class CaseStatisticsResponse(BaseModel):
+    """Current status distribution for cases created in one UTC range."""
+
+    range_start: str | None = None
+    range_end: str | None = None
+    total: int
+    completed: int
+    cancelled: int
+    in_progress: int
+    terminal: int
+
+
+class CaseListResponse(BaseModel):
+    """Cursor-paginated whole-system case history."""
+
+    items: list[CaseSummary] = Field(default_factory=list)
+    next_cursor: str | None = None

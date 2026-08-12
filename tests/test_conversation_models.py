@@ -34,9 +34,11 @@ def test_response_serializes_actions_without_internal_state() -> None:
         interrupt_kind="manual_intervention",
         text="仓库是否完成作业？",
         actions=[{"id": "warehouse_completed", "label": "已完成"}],
+        links=[{"label": "查看执行链路", "url": "http://127.0.0.1:3000/session/EX-1"}],
     )
 
     assert response.actions[0].id == "warehouse_completed"
+    assert response.links[0].label == "查看执行链路"
     assert "state" not in response.model_dump()
 
 

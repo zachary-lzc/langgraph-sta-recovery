@@ -2,7 +2,7 @@
 
 from typing import Any, Literal
 
-from pydantic import BaseModel, Field, field_validator
+from pydantic import AnyHttpUrl, BaseModel, Field, field_validator
 
 ConversationActionName = Literal[
     "warehouse_completed",
@@ -69,6 +69,13 @@ class ResponseAction(BaseModel):
     style: str = "default"
 
 
+class ResponseLink(BaseModel):
+    """A safe HTTP link rendered as a channel-specific navigation button."""
+
+    label: str
+    url: AnyHttpUrl
+
+
 class ConversationResponse(BaseModel):
     """A safe response that intentionally excludes complete Graph State."""
 
@@ -79,4 +86,5 @@ class ConversationResponse(BaseModel):
     text: str
     summary: dict[str, Any] = Field(default_factory=dict)
     actions: list[ResponseAction] = Field(default_factory=list)
+    links: list[ResponseLink] = Field(default_factory=list)
     blocked: bool = False

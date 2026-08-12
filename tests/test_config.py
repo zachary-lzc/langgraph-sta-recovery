@@ -42,6 +42,20 @@ def test_observability_is_safe_and_disabled_by_default() -> None:
 
     assert settings.observability_enabled is False
     assert settings.observability_include_payloads is False
+    assert settings.langfuse_project_id is None
+    assert settings.langfuse_viewer_base_url is None
+
+
+def test_langfuse_viewer_configuration_is_independent_from_sdk_endpoint() -> None:
+    settings = RuntimeSettings(
+        _env_file=None,
+        **valid_values(),
+        langfuse_project_id="sta-recovery-local-project",
+        langfuse_viewer_base_url="http://127.0.0.1:3000",
+    )
+
+    assert settings.langfuse_project_id == "sta-recovery-local-project"
+    assert str(settings.langfuse_viewer_base_url) == "http://127.0.0.1:3000/"
 
 
 def test_enabling_langfuse_requires_both_project_keys() -> None:

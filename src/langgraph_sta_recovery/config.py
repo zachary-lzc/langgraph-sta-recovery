@@ -43,6 +43,8 @@ class RuntimeSettings(BaseSettings):
     langfuse_secret_key: SecretStr | None = None
     langfuse_base_url: AnyHttpUrl = "http://127.0.0.1:3000"
     langfuse_tracing_environment: str = "development"
+    langfuse_project_id: str | None = None
+    langfuse_viewer_base_url: AnyHttpUrl | None = None
 
     @property
     def live_write_allowed_threads(self) -> frozenset[str]:
